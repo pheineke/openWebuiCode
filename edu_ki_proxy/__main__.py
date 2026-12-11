@@ -90,6 +90,8 @@ async def _shib_login(p: dict) -> dict | None:
         return None
     last = p.get("shib") or {}
     idps = info["idps"]
+    if last:
+        last = {**last, "entity_id": shibboleth.current(last, idps)}      # a university that moved to another IdP
     names = [i["name"] + {"test": " (im Test)", "aus": " (nicht angebunden)"}.get(i["status"], "") for i in idps] + ["Andere (entityID eingeben)"]
     at = next((n for n, i in enumerate(idps) if i["entity_id"] == last.get("entity_id")), None)
     k = _choose(f"Anmeldung bei {p.get('name') or p['base_url']} – Hochschule:", names, at)
@@ -123,7 +125,7 @@ async def _shib_login(p: dict) -> dict | None:
         sys.exit(f"Anmeldung fehlgeschlagen: {e}")
     finally:
         await flow.close()
-    providers.update(p["id"], shib={"entity_id": entity, "username": user})
+    providers.update(p["id"], shib={"entity_id": entity, "username": user, "name": idps[k]["name"] if k < len(idps) else None})
     return result["done"]
 
 

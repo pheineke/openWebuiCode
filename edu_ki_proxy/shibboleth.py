@@ -376,6 +376,10 @@ class Flow:
             form = _pick(page)
             where = urlparse(page.url).hostname
             if form is None:
+                if where == self.host and "/Shibboleth.sso/" in page.url and \
+                        re.search(r"(?i)unknown (or unusable )?identity provider|unable to locate metadata", page.raw):
+                    raise ShibError(f"{self.host} kennt die Hochschule mit der entityID {self.entity_id} nicht (mehr). "
+                                    "Bitte die Hochschule neu auswählen.")
                 if resp.status_code >= 400 or not page.forms:
                     raise ShibError(f"{where} hat die Anmeldung abgebrochen: {page.summary() or resp.status_code}")
                 raise ShibError(f"Unerwartete Seite bei {where}: {page.summary()}")
@@ -480,20 +484,21 @@ async def refresh(base_url: str, shib: dict) -> dict:
 
 # ---- which universities ------------------------------------------------------------------------
 # EDU-KI-RLP's portal (where the service sends visitors without a session) lists the universities per
-# service; it is read live, and this copy (from 2026-11) is used when that fails.
+# service; it is read live, and this copy (from 2026-12) is used until then and when that fails.
 _EDUKI_OWUI = [
-    ("Hochschulen", "Hochschule für Wirtschaft und Gesellschaft Ludwigshafen", "https://idp.hwg-lu.de/idp/shibboleth", "test"),
+    ("Hochschulen", "Hochschule für Wirtschaft und Gesellschaft Ludwigshafen", "https://idp.hwg-lu.de/idp/shibboleth", "ok"),
     ("Hochschulen", "Hochschule Kaiserslautern", "https://shibboleth.hs-kl.de/idp/shibboleth", "ok"),
     ("Hochschulen", "Hochschule Koblenz", "https://idp.hs-koblenz.de/idp/shibboleth", "ok"),
-    ("Hochschulen", "Hochschule Mainz", "https://srv-idp-001.hs-mainz.de/idp/shibboleth", "test"),
+    ("Hochschulen", "Hochschule Mainz", "https://srv-idp-001.hs-mainz.de/idp/shibboleth", "ok"),
     ("Hochschulen", "Hochschule Trier", "https://idp.fh-trier.de/idp/shibboleth", "ok"),
     ("Hochschulen", "Hochschule Worms", "https://ssoserver.hs-worms.de/idp/shibboleth", "ok"),
     ("Hochschulen", "Technische Hochschule Bingen", "https://login.th-bingen.de/idp/shibboleth", "test"),
     ("Hochschulen", "Katholische Hochschule Mainz", "https://shibboleth.kh-mz.de/idp/shibboleth", "ok"),
-    ("Universitäten", "RPTU Kaiserslautern-Landau", "https://idptest.rhrk.uni-kl.de/idp/shibboleth", "ok"),
+    ("Universitäten", "RPTU Kaiserslautern-Landau", "https://idp.uni-kl.de/idp/shibboleth", "ok"),
     ("Universitäten", "Universität Koblenz", "https://shibboleth2.uni-koblenz.de/idp/shibboleth", "ok"),
     ("Universitäten", "Universität Speyer", "https://aai.dhv-speyer.de/idp/shibboleth", "ok"),
-    ("Universitäten", "Universität Trier", "https://shibboleth.uni-trier.de/idp/shibboleth", "test"),
+    ("Universitäten", "Universität Trier", "https://shibboleth-test.uni-trier.de/idp/shibboleth", "ok"),
+    ("Universitäten", "Vinzenz Pallotti University", "https://shib.pthv.de/idp/shibboleth", "test"),
     ("Sonstige", "VCRP", "https://kraftwerk.vcrp.de/idp/shibboleth", "ok"),
 ]
 BUILTIN = {"chat-test.edu-ki-rlp.de": _EDUKI_OWUI}
@@ -508,14 +513,45 @@ def _portal_list(page: str, host: str) -> list:
     if not key or i < 0:
         return []
     block = page[i:page.find("];", i)]
-    groups = dict(re.findall(r'var\s+(\w+)\s*=\s*"([^"]+)"', page))
+    groups = dict(re.findall(r'var\s+(\w+)\s*=\s*"([^"]+)"', page))      # HAW = "Hochschulen", or = "haw" ...
+    labels: dict = {}
+    for k, v in re.findall(r'"gruppe\.(\w+)"\s*:\s*"([^"]+)"', page):    # ... with "gruppe.haw": "Hochschulen" (German first)
+        labels.setdefault(k, html.unescape(v))
     out = []
     for chunk in re.split(r"\{\s*gruppe:", block)[1:]:            # one university each
         m = re.match(r'\s*(\w+),\s*name:\s*"([^"]+)"', chunk)
         e = re.search(r"\b" + key + r':\s*\{\s*id:\s*"([^"]+)",\s*status:\s*"(\w+)"', chunk)
         if m and e:
-            out.append((groups.get(m.group(1), m.group(1)), html.unescape(m.group(2)), e.group(1), e.group(2)))
+            g = groups.get(m.group(1), m.group(1))
+            out.append((labels.get(g, g), html.unescape(m.group(2)), e.group(1), e.group(2)))
     return out
+
+
+def _domain(entity_id: str) -> str:
+    host = urlparse(entity_id).hostname or ""
+    return ".".join(host.split(".")[-2:])
+
+
+def current(last: dict, idps: list) -> str:
+    """The saved university's entityID in today's list: the portal sometimes moves a university to
+    another IdP, and the service then no longer knows the old one.  Saved with its name: that name's
+    entry (an own entityID, saved without a name, stays); saved before names were: the one listed IdP
+    on the same domain."""
+    e = last.get("entity_id") or ""
+    if not e or any(i["entity_id"] == e for i in idps):
+        return e
+    if "name" in last:
+        return next((i["entity_id"] for i in idps if last["name"] and i["name"] == last["name"]), e)
+    same = {i["entity_id"] for i in idps if _domain(i["entity_id"]) == _domain(e)}
+    return same.pop() if len(same) == 1 else e
+
+
+def listed_name(base_url: str, entity_id: str) -> str | None:
+    """The university's name if this entityID is in the service's list (as last read), else None."""
+    base = base_url.rstrip("/")
+    hit = _cache.get(base)
+    idps = hit[1]["idps"] if hit else _info(True, BUILTIN.get(urlparse(base).hostname or "", []))["idps"]
+    return next((i["name"] for i in idps if i["entity_id"] == entity_id), None)
 
 
 def _info(available: bool, idps: list) -> dict:
@@ -526,7 +562,8 @@ async def info(base_url: str) -> dict:
     """{"available": bool, "idps": [{group, name, entity_id, status}]} for a service.
 
     Reading it takes three requests (over a second), and the login form waits for it: a service seen
-    before (or a built-in one) gets its last list at once while a fresh one is read for next time."""
+    before (or a built-in one) gets its last list at once while a fresh one is read for next time.
+    The server starts that read when it starts, so the form mostly gets today's list."""
     base = base_url.rstrip("/")
     hit = _cache.get(base)
     if hit and time.time() - hit[0] < 3600:

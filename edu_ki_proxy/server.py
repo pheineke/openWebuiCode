@@ -41,6 +41,9 @@ def _sandbox_info() -> dict:
 async def lifespan(_app):
     usage.meta()   # live usage capture starts the first time the server runs, not the first time the page is opened
     asyncio.get_running_loop().run_in_executor(None, _sandbox_info)   # checked before the first command needs it
+    for p in providers.load():         # today's list of universities, before the login form asks for it
+        if p.get("type") == "openwebui" and p.get("base_url"):
+            asyncio.ensure_future(shibboleth.info(p["base_url"])).add_done_callback(lambda t: t.cancelled() or t.exception())
     yield
     await openwebui.close_clients()
     await mcp.close_all()
@@ -483,7 +486,9 @@ def _shib_provider(pid: str) -> dict:
 async def shib_info(pid: str):
     """Can this provider log in through our own form, with which universities, and the last choice."""
     p = _shib_provider(pid)
-    return {**await shibboleth.info(p["base_url"]), "last": p.get("shib") or {}}
+    info = await shibboleth.info(p["base_url"])
+    last = p.get("shib") or {}
+    return {**info, "last": {**last, "entity_id": shibboleth.current(last, info["idps"])} if last else {}}
 
 
 class ShibStart(BaseModel):
@@ -531,7 +536,8 @@ async def _shib_step(pid: str, run) -> dict:
     await flow.close()
     state = result["done"]
     providers.set_session(pid, state)
-    providers.update(pid, shib={"entity_id": flow.entity_id, "username": flow.username})
+    providers.update(pid, shib={"entity_id": flow.entity_id, "username": flow.username,
+                                "name": shibboleth.listed_name(flow.base, flow.entity_id)})
     return {"logged_in": True, "provider": providers.public(providers.get(pid))}
 
 
