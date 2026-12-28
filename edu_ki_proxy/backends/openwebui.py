@@ -3,13 +3,18 @@
 Requests carry the captured session (cookies + bearer token).  When the front door's session
 runs out it answers 3xx to its login page; Open WebUI itself answers 401.  Either way one silent
 refresh from the persistent browser profile is tried before giving up.
+
+Since 0.14.2 Open WebUI keeps the website's token in HTTP-only cookies, and an instance can turn off
+sessions for anything but browsers (ENABLE_BEARER_SESSIONS=false).  EDU-KI-RLP does; for programs it
+offers a personal API key instead.  With a key there is no session to refresh, and its requests do
+not show up as chats, so the app keeps those chats itself.
 """
 import asyncio
 import http.cookiejar
 import json
 import re
 import weakref
-from urllib.parse import quote
+from urllib.parse import quote, urlparse
 
 import httpx
 from fastapi import Request
@@ -21,6 +26,10 @@ from .base import Backend, ProxyError, relay, token
 HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade",
        "authorization", "cookie", "accept-encoding"}
 IDEMPOTENT = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
+
+# Models an API key may use, where the instance lists more than that (EDU-KI's help page, 2026-12: the others
+# "are not usable through the API, even if the model list shows them").  The provider's own list comes first.
+API_MODELS = {"chat-test.edu-ki-rlp.de": ("kolibri-1", "gpt-oss-120b", "deepseek-v4.1-flash", "qwen3.8-flash-next")}
 
 # One kept-alive client per instance (and event loop: the CLI runs one loop per command).  A new connection
 # costs a TCP and a TLS handshake, about 0.25 s to EDU-KI, which every request paid with a client of its own.
@@ -45,6 +54,22 @@ async def close_clients() -> None:
         await cli.aclose()
 
 
+def _credentials(p: dict) -> dict:
+    """Request headers for this provider: its API key if it has one, else the captured session."""
+    if p.get("api_key"):
+        return {"Authorization": f"Bearer {p['api_key']}", "Accept-Encoding": "identity"}
+    return _headers(p.get("session") or {})
+
+
+def _detail(resp: httpx.Response) -> str:
+    """Open WebUI's own error text ({"detail": "..."})."""
+    try:
+        d = resp.json().get("detail")
+    except (ValueError, AttributeError):
+        return ""
+    return d if isinstance(d, str) else ""
+
+
 def _headers(state: dict) -> dict:
     return {"Authorization": f"Bearer {state.get('token', '')}", "Cookie": auth.cookie_header(state),
             "Accept-Encoding": "identity"}
@@ -60,9 +85,20 @@ def _expired(resp: httpx.Response) -> bool:
 class OpenWebUI(Backend):
     type = "openwebui"
     label = "Open WebUI"
-    hint = "Basis-URL der Instanz, z. B. https://chat.example.de. Die Anmeldung läuft im App-Fenster."
+    hint = ("Basis-URL der Instanz, z. B. https://chat.example.de. Mit API-Schlüssel (in Open WebUI unter Einstellungen) "
+            "ist keine Anmeldung nötig; ohne läuft sie im App-Fenster.")
     login = "window"
+    fields = ("name", "base_url", "api_key")
     history = True
+
+    def logged_in(self, p: dict) -> bool:
+        return bool(p.get("api_key")) or super().logged_in(p)
+
+    def keeps_history(self, p: dict) -> bool:
+        return not p.get("api_key")
+
+    def public(self, p: dict) -> dict:
+        return {"has_key": bool(p.get("api_key")), "models": p.get("models") or []}
 
     def default_icon(self, p: dict) -> str:
         base = (p.get("base_url") or "").rstrip("/")
@@ -93,13 +129,13 @@ class OpenWebUI(Backend):
 
     async def send(self, p: dict, method: str, path: str, *, params=None, headers=None, content=None,
                    stream: bool = False) -> httpx.Response:
-        """One request to /api/<path>, retried once after a silent refresh.  With stream=True the
-        caller closes the response."""
+        """One request to /api/<path>, retried once after a silent refresh (an API key has none: refused
+        is refused).  With stream=True the caller closes the response."""
         cli = _shared_client((p.get("base_url") or "").rstrip("/"))
         for attempt in (0, 1):
             def request():
                 return cli.build_request(method, f"/api/{path.lstrip('/')}", params=params, content=content,
-                                         headers={**(headers or {}), **_headers(p.get("session") or {})})
+                                         headers={**(headers or {}), **_credentials(p)})
             try:
                 resp = await cli.send(request(), stream=stream)
             except httpx.RemoteProtocolError:
@@ -109,6 +145,8 @@ class OpenWebUI(Backend):
             if not _expired(resp) or attempt:
                 return resp
             await resp.aclose()
+            if p.get("api_key"):
+                raise ProxyError(f"{p.get('name') or p.get('id')} lehnt den API-Schlüssel ab. Ist er noch gültig?", 401)
             p = await self.refresh(p, token(p))
         raise AssertionError("unreachable")
 
@@ -130,9 +168,26 @@ class OpenWebUI(Backend):
             r = await self.get(p, "models")
             if r.status_code != 200:
                 return []
-            return [(m["id"], m.get("name") or m["id"]) for m in r.json().get("data") or [] if m.get("id")]
+            found = [(m["id"], m.get("name") or m["id"]) for m in r.json().get("data") or [] if m.get("id")]
         except (httpx.HTTPError, ValueError):
             return []
+        if not p.get("api_key"):
+            return found
+        if own := p.get("models"):
+            names = dict(found)
+            return [(m, names.get(m, m)) for m in own]
+        usable = API_MODELS.get(urlparse(p.get("base_url") or "").hostname or "", ())
+        return [m for m in found if m[0] in usable] or found
+
+    async def check_key(self, p: dict) -> None:
+        """Raises ProxyError with the reason when the service does not take this provider's API key."""
+        name = p.get("name") or p.get("id") or "Der Dienst"
+        try:
+            r = await self.get(p, "models")
+        except httpx.HTTPError as e:
+            raise ProxyError(f"{name} ist nicht erreichbar: {str(e) or type(e).__name__}", 502) from e
+        if r.status_code != 200:
+            raise ProxyError(f"{name} nimmt den API-Schlüssel nicht an: {_detail(r) or 'HTTP ' + str(r.status_code)}", 400)
 
     async def chat(self, p: dict, data: dict):
         headers = {"Content-Type": "application/json",
@@ -234,6 +289,9 @@ class OpenWebUI(Backend):
         return None
 
     async def test(self, p: dict) -> dict:
+        if p.get("api_key"):
+            await self.check_key(p)
+            return {"ok": True, "models": len(await self.models(p))}
         u = await self.user(p)
         return {"ok": True, "user": u} if u else {"ok": False, "error": "Sitzung ungültig"}
 

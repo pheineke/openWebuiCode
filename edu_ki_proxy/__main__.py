@@ -81,6 +81,26 @@ def _choose(title: str, options: list, default: int | None = None) -> int:
             return int(v) - 1
 
 
+async def _key_login(p: dict) -> None:
+    """An API key instead of a login, for a service that takes no logins from apps."""
+    import getpass
+    print(f"{p.get('name') or p['base_url']} nimmt keine Anmeldung aus Apps an, aber einen persönlichen API-Schlüssel "
+          f"(anlegen: {p['base_url']}/settings/profile).")
+    key = getpass.getpass("API-Schlüssel: ").strip()
+    if not key:
+        sys.exit("Kein API-Schlüssel eingegeben.")
+    try:
+        await backends.of(p).check_key({**p, "api_key": key, "session": None})
+    except backends.ProxyError as e:
+        sys.exit(e.message)
+    providers.set_key(p["id"], key)
+
+
+async def _logins(p: dict) -> dict:
+    from . import shibboleth
+    return (await shibboleth.info(p["base_url"], fresh=True))["logins"]
+
+
 async def _shib_login(p: dict) -> dict | None:
     """University login in the terminal (no browser); None when the service has no Shibboleth."""
     import getpass
@@ -154,7 +174,14 @@ def main() -> None:
         b = backends.of(p)
         if not b.login:
             sys.exit(f"{p.get('name')}: kein Login nötig, nur ein API-Schlüssel (in der App unter Anbieter)")
-        state = asyncio.run(_shib_login(p)) if p.get("type") == "openwebui" and not a.browser else None
+        logins = asyncio.run(_logins(p)) if p.get("type") == "openwebui" else {"app": False, "website": True}
+        if not logins["website"] and (a.browser or not logins["app"]):
+            asyncio.run(_key_login(p))
+            return print("API key stored in", providers.FILE)
+        state = asyncio.run(_shib_login(p)) if logins["app"] and not a.browser else None
+        if not state and not logins["website"]:      # no Shibboleth in front, and the website keeps its token to itself
+            asyncio.run(_key_login(p))
+            return print("API key stored in", providers.FILE)
         state = state or auth.interactive_login(p, b)
         providers.set_session(p["id"], state)
         print("Session stored in", providers.FILE)

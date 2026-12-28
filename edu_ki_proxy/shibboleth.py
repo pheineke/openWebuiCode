@@ -41,6 +41,10 @@ class BadLogin(ShibError):
     """The IdP showed its login form again after the password was sent."""
 
 
+class NeedKey(ShibError):
+    """The service takes no logins from apps (any more), only an API key."""
+
+
 class NeedPassword(ShibError):
     """The IdP wants the password (its session is gone): no silent login possible."""
 
@@ -437,6 +441,8 @@ class Flow:
             d = {}
         if r.status_code != 200 or not d.get("token"):
             why = (d.get("detail") if isinstance(d, dict) else None) or f"HTTP {r.status_code}"
+            if "bearer sessions are disabled" in str(why).lower():
+                raise NeedKey(f"{self.host} nimmt keine Anmeldung aus Apps mehr an. Bitte einen API-Schlüssel verwenden.")
             raise ShibError(f"Die Hochschule hat dich angemeldet, aber der Dienst hat abgelehnt: {why} "
                             "Vermutlich gibt die Hochschule die nötigen Angaben (z. B. die E-Mail) an diesen Dienst noch nicht weiter.")
         on_sp = lambda c: _host_match(self.host, c.domain)
@@ -502,6 +508,7 @@ _EDUKI_OWUI = [
     ("Sonstige", "VCRP", "https://kraftwerk.vcrp.de/idp/shibboleth", "ok"),
 ]
 BUILTIN = {"chat-test.edu-ki-rlp.de": _EDUKI_OWUI}
+KEY_ONLY = {"chat-test.edu-ki-rlp.de"}      # took no logins from apps in 2026-12; what the service says itself counts
 _cache: dict = {}        # base url -> (time, info)
 _loading: dict = {}      # base url -> task reading it anew
 
@@ -550,21 +557,35 @@ def listed_name(base_url: str, entity_id: str) -> str | None:
     """The university's name if this entityID is in the service's list (as last read), else None."""
     base = base_url.rstrip("/")
     hit = _cache.get(base)
-    idps = hit[1]["idps"] if hit else _info(True, BUILTIN.get(urlparse(base).hostname or "", []))["idps"]
+    idps = hit[1]["idps"] if hit else _info(True, BUILTIN.get(urlparse(base).hostname or "", []), {})["idps"]
     return next((i["name"] for i in idps if i["entity_id"] == entity_id), None)
 
 
-def _info(available: bool, idps: list) -> dict:
-    return {"available": available, "idps": [{"group": g, "name": n, "entity_id": e, "status": s} for g, n, e, s in idps]}
+def _logins(features: dict | None, host: str) -> dict:
+    """Which logins an Open WebUI takes, from the features in its public /api/config (None: unknown).
+
+    app: a token for a client that is no browser, as this app's own form asks for.  Since 0.14.2 an instance
+    can turn that off ("auth_sessions": false).  website: the website leaves its token where the app can read
+    it.  Since 0.14.2 (known by the idle timeout it announces) the token is in HTTP-only cookies instead."""
+    if features is None:
+        return {"app": host not in KEY_ONLY, "website": host not in KEY_ONLY}
+    return {"app": features.get("auth_sessions") is not False, "website": "browser_session_idle_timeout" not in features}
 
 
-async def info(base_url: str) -> dict:
-    """{"available": bool, "idps": [{group, name, entity_id, status}]} for a service.
+def _info(available: bool, idps: list, logins: dict) -> dict:
+    return {"available": available, "logins": logins,
+            "idps": [{"group": g, "name": n, "entity_id": e, "status": s} for g, n, e, s in idps]}
 
-    Reading it takes three requests (over a second), and the login form waits for it: a service seen
+
+async def info(base_url: str, fresh: bool = False) -> dict:
+    """{"available": bool, "logins": {app, website}, "idps": [{group, name, entity_id, status}]} for a service.
+
+    Reading it takes four requests (over a second), and the login form waits for it: a service seen
     before (or a built-in one) gets its last list at once while a fresh one is read for next time.
-    The server starts that read when it starts, so the form mostly gets today's list."""
+    The server starts that read when it starts, so the form mostly gets today's list.  fresh: read it now."""
     base = base_url.rstrip("/")
+    if fresh:
+        return await _read_info(base)
     hit = _cache.get(base)
     if hit and time.time() - hit[0] < 3600:
         return hit[1]
@@ -576,19 +597,24 @@ async def info(base_url: str) -> dict:
     if hit:
         return hit[1]
     if host in BUILTIN:
-        return _info(True, BUILTIN[host])
+        return _info(True, BUILTIN[host], _logins(None, host))
     return await asyncio.shield(task)
 
 
 async def _read_info(base: str) -> dict:
     host = urlparse(base).hostname or ""
-    available, idps = False, []
+    available, idps, features = False, [], None
     async with httpx.AsyncClient(headers=HEADERS, timeout=15, follow_redirects=False) as cli:
         try:
             r = await cli.get(base + "/Shibboleth.sso/Session")
             available = r.status_code == 200 and "session" in r.text.lower()
         except httpx.HTTPError:
             available = False
+        try:
+            r = await cli.get(base + "/api/config")
+            features = (r.json().get("features") or {}) if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError, AttributeError):
+            pass
         if available:
             try:
                 r = await cli.get(base + "/")
@@ -597,7 +623,7 @@ async def _read_info(base: str) -> dict:
                     idps = _portal_list(portal.text, host)
             except httpx.HTTPError:
                 pass
-    result = _info(available, idps or BUILTIN.get(host, []))
+    result = _info(available, idps or BUILTIN.get(host, []), _logins(features, host))
     if available:
         _cache[base] = (time.time(), result)
     else:

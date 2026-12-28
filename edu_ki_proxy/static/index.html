@@ -370,7 +370,7 @@ details.think div{white-space:pre-wrap;border-left:2px solid var(--line);padding
 /* Shibboleth login in the app's own form, and the university's further steps (consent, codes) */
 .shib{display:flex;flex-direction:column;gap:12px;text-align:left;width:min(400px,calc(100vw - 96px))}
 .shib[hidden],.shib [hidden]{display:none}
-#shibForm,#apiForm{align-items:stretch;flex-wrap:nowrap;background:none;border:0;border-radius:0;padding:0}   /* not the composer's form look */
+#shibForm,#apiForm,#keyForm{align-items:stretch;flex-wrap:nowrap;background:none;border:0;border-radius:0;padding:0}   /* not the composer's form look */
 .shead{display:flex;align-items:center;gap:6px;margin-bottom:2px}
 #login .shead h1{margin:0;font-size:21px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #login .shead .back{background:transparent;color:var(--muted);padding:2px 9px 4px;margin-left:-10px;border-radius:8px;font-size:22px;line-height:1;font-weight:400}
@@ -401,6 +401,7 @@ details.think div{white-space:pre-wrap;border-left:2px solid var(--line);padding
 #login .shib button.sec:hover{border-color:var(--accent)}
 #login .shib .alt{font-size:12px;color:var(--muted);text-align:center}
 #login .shib .alt a{color:var(--muted)}
+#login .shib p a:not(.alt a){color:var(--accent)}
 .call{margin:6px 0;border:1px solid var(--line);border-radius:10px;background:var(--panel);font-size:13px}
 .call>summary{padding:6px 10px;cursor:pointer;display:flex;gap:8px;align-items:center;list-style:none}
 .call>summary::-webkit-details-marker{display:none}
@@ -930,7 +931,17 @@ body.dragging iframe,body.dragging #tbody{pointer-events:none}
     <label>Passwort<input id="shibPass" type="password" autocomplete="current-password"></label>
     <p class="smsg" id="shibMsg"></p>
     <button type="submit" id="shibGo">Anmelden</button>
-    <p class="alt"><a href="#" id="shibWeb">Stattdessen auf der Webseite der Hochschule anmelden</a></p>
+    <p class="alt" id="shibWebRow"><a href="#" id="shibWeb">Stattdessen auf der Webseite der Hochschule anmelden</a></p>
+    <p class="alt"><a href="#" id="shibKey">Stattdessen einen API-Schlüssel verwenden</a></p>
+  </form>
+  <form id="keyForm" class="shib" hidden>
+    <div class="shead"><button type="button" class="back" id="keyBack" title="Zurück zu den Anbietern">‹</button><h1 id="keyTitle">API-Schlüssel</h1></div>
+    <p class="umuted" style="margin:0" id="keyWhy"></p>
+    <p style="margin:0">Melde dich im Browser bei Open WebUI an, öffne <a href="#" id="keyPage">Einstellungen → Profil</a>, lege ganz unten einen API-Schlüssel an und füge ihn hier ein.</p>
+    <label>API-Schlüssel<input id="keyInput" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…"></label>
+    <p class="umuted" style="margin:0">Der Schlüssel bleibt auf diesem Rechner und geht nur an diesen Dienst. Über ihn sind nur die Modelle nutzbar, die der Dienst dafür freigibt; die Chats speichert die App hier.</p>
+    <p class="smsg" id="keyMsg"></p>
+    <button type="submit" id="keyGo">Verbinden</button>
   </form>
   <div id="shibAsk" class="shib" hidden></div>
 </div></div>
@@ -998,7 +1009,7 @@ const providerState = p => p.logged_in ? " · angemeldet" : p.expired ? " · Sit
 function showLogin(msg = "") {
   const was = $("login").classList.contains("on");
   $("login").classList.add("on"); $("loginMsg").textContent = msg;
-  if (!was || !shib) { shib = null; loginView("list"); }        // an open university form stays as it is
+  if ((!was || !shib) && !(was && keyFor)) { shib = keyFor = null; loginView("list"); }        // an open university or key form stays as it is
   renderLoginProviders().then(() => {     // the person chooses; only a university session that ran out goes straight back to its form
     const can = loginProviders.filter(p => p.login);
     if (!shib && can.length === 1 && can[0].type === "openwebui" && can[0].expired && !$("loginList").hidden) shibOpen(can[0]);
@@ -1021,7 +1032,11 @@ async function renderLoginProviders() {
       + card(`<b>Eigene API</b><br><small class="umuted">OpenAI-kompatibel: OpenAI, OpenRouter, LM Studio, Ollama …</small>`,
              `<button data-api>Verbinden</button>`);
     box.querySelectorAll("button[data-pid]").forEach(b => b.onclick = () => loginProvider(b.dataset.pid));
-    box.querySelectorAll("button[data-alt]").forEach(b => b.onclick = () => chromiumLogin(b.dataset.alt));
+    box.querySelectorAll("button[data-alt]").forEach(b => b.onclick = async () => {
+      const p = loginProviders.find(x => x.id === b.dataset.alt);
+      if (p && p.type === "openwebui" && (await shibInfo(p))?.logins?.website === false) return keyOpen(p);
+      chromiumLogin(b.dataset.alt);
+    });
     box.querySelector("button[data-api]").onclick = apiOpen;
   } catch { box.innerHTML = `<p class="umuted">Anbieter konnten nicht geladen werden.</p>`; }
 }
@@ -1029,22 +1044,25 @@ async function renderLoginProviders() {
 const windowLogin = pid => (loginProviders.find(p => p.id === pid) || {}).login === "window" && shellPost({login: true, provider: pid});
 async function loginProvider(pid) {
   const p = loginProviders.find(x => x.id === pid) || {id: pid};
-  if (p.type === "openwebui" && await shibOpen(p)) return;      // university login in our own form
+  if (p.type === "openwebui" && await shibOpen(p)) return;      // university login (or an API key) in our own form
   if (windowLogin(pid)) { $("loginMsg").textContent = "Die Anmeldung läuft im Fenster …"; return; }
   chromiumLogin(pid);
 }
 // ---- Shibboleth (Open WebUI behind a university login): our own form, no browser --------------
 let shib = null;           // {pid, name} while the form or a further step is open
-function loginView(which) {        // "list" (providers), "form" (university login), "ask" (a further step), "api" (own API)
+function loginView(which) {        // "list" (providers), "form" (university login), "ask" (a further step), "api" (own API), "key" (API key for Open WebUI)
   $("loginList").hidden = which !== "list"; $("shibForm").hidden = which !== "form"; $("shibAsk").hidden = which !== "ask";
-  $("apiForm").hidden = which !== "api";
+  $("apiForm").hidden = which !== "api"; $("keyForm").hidden = which !== "key";
 }
 const shibMsg = t => { $("shibMsg").textContent = t || ""; };
+async function shibInfo(p) { try { return await api(`/app/providers/${encodeURIComponent(p.id)}/shib`); } catch { return null; } }
 async function shibOpen(p) {
-  let info = null;
-  try { info = await api(`/app/providers/${encodeURIComponent(p.id)}/shib`); } catch {}
-  if (!info || !info.available) return false;
+  const info = await shibInfo(p), logins = info && info.logins || {app: true, website: true};
+  // no login the app could use: an API key. "app" needs Shibboleth in front (our form), "website" a readable token
+  if (info && !(logins.app && info.available) && !logins.website) { keyOpen(p); return true; }
+  if (!info || !info.available || !logins.app) return false;
   shib = {pid: p.id, name: p.name};
+  $("shibWebRow").hidden = !logins.website;
   $("shibTitle").textContent = p.name || "Anmelden";
   const last = info.last || {}, groups = {};
   for (const i of info.idps) (groups[i.group || ""] ||= []).push(i);
@@ -1063,6 +1081,37 @@ async function shibOpen(p) {
   shibPrepare();
   return true;
 }
+// ---- API key for Open WebUI: for services that take no logins from apps (EDU-KI since December 2026) ----
+let keyFor = null;         // the provider whose key is asked for
+const keyMsg = t => { $("keyMsg").textContent = t || ""; };
+function keyOpen(p, asked = false) {       // asked: the person chose a key over the login
+  keyFor = loginProviders.find(x => x.id === p.id) || p;
+  $("keyTitle").textContent = keyFor.name || "API-Schlüssel";
+  $("keyWhy").textContent = asked ? "Mit einem persönlichen API-Schlüssel statt der Anmeldung."
+    : "Dieser Dienst nimmt keine Anmeldung aus Apps mehr an. Stattdessen verbindest du ihn mit deinem persönlichen API-Schlüssel.";
+  $("keyInput").value = ""; keyMsg(""); loginView("key"); $("keyInput").focus();
+}
+$("keyBack").onclick = () => { keyFor = null; $("keyInput").value = ""; loginView("list"); };
+$("keyPage").onclick = e => {
+  e.preventDefault();
+  const url = keyFor && keyFor.base_url ? keyFor.base_url.replace(/\/+$/, "") + "/settings/profile" : "";
+  if (/^https?:/i.test(url) && !shellPost({open: url})) window.open(url, "_blank", "noopener");
+};
+$("keyForm").onsubmit = async e => {
+  e.preventDefault();
+  if (!keyFor) return;
+  const key = $("keyInput").value.trim();
+  if (!key) { keyMsg("Bitte füge deinen API-Schlüssel ein."); return $("keyInput").focus(); }
+  keyMsg(""); shibBusy(true, $("keyGo"), "Verbinde …");
+  try {
+    await api(`/app/providers/${encodeURIComponent(keyFor.id)}/key`, json("POST", {api_key: key}));
+    keyFor = null; $("keyInput").value = ""; loginView("list"); $("login").classList.remove("on");
+    await boot();
+    if ($("settings").classList.contains("on")) renderProviders();
+  } catch (err) { keyMsg(errMsg(err)); }
+  finally { shibBusy(false, $("keyGo")); }
+};
+$("shibKey").onclick = e => { e.preventDefault(); const p = shib && {id: shib.pid, name: shib.name}; shibClose(); if (p) keyOpen(p, true); };
 const shibEntity = () => $("shibIdp").value === "__other" ? $("shibOther").value.trim() : $("shibIdp").value;
 // While the person types, the server goes the way to the university's password form (over a second
 // of redirects), so "Anmelden" only has to send the password. Again for each change of university.
@@ -1085,6 +1134,7 @@ async function shibResult(r) {
   if ($("settings").classList.contains("on")) renderProviders();
 }
 function shibFailed(e) {
+  if (/"kind":\s*"NeedKey"/.test(String(e && e.message))) { const p = {id: shib.pid, name: shib.name}; shibClose(); return keyOpen(p); }
   $("shibPass").value = ""; loginView("form"); shibMsg(errMsg(e));
   ($("shibUser").value ? $("shibPass") : $("shibUser")).focus();
   shibPrepare();                                       // the next try is quick again
@@ -1193,14 +1243,14 @@ $("logout").onclick = async () => {        // in the settings, bottom left
 let MODEL_META = {};
 const modelProvider = id => (MODEL_META[id] || {}).provider || (id || "").split("/")[0];
 const modelName = id => { const m = MODEL_META[id]; return m ? m.model : ((id || "").split("/").length > 1 ? id.split("/").slice(1).join("/") : id); };
-const modelIsOW = id => { const m = MODEL_META[id]; return !m || m.type === "openwebui"; };
+const modelIsOW = id => { const m = MODEL_META[id]; return !m || (m.type === "openwebui" && m.history); };   // its chats are stored in Open WebUI
 const owq = pid => pid ? `?provider=${encodeURIComponent(pid)}` : "";
 async function loadModels() {
   const r = await api("/app/models");
   const sel = $("model"), keep = localStorage.model;
   MODEL_META = {}; const opts = [];
   for (const p of r.providers || []) for (const m of p.models || []) {
-    MODEL_META[m.id] = {provider: p.id, providerName: p.name, type: p.type, model: m.model || m.id, name: m.name || m.model || m.id};
+    MODEL_META[m.id] = {provider: p.id, providerName: p.name, type: p.type, history: p.history, model: m.model || m.id, name: m.name || m.model || m.id};
     opts.push(`<option value="${esc(m.id)}">${esc(p.name)} — ${esc(m.name || m.id)}</option>`);
   }
   sel.innerHTML = opts.join("");
@@ -1649,11 +1699,14 @@ async function renderProviders() {
     ${p.logged_in && Array.isArray(p.emulate_tools) ? `<div class="pform"><label class="wide">Tools über den Prompt (Modell-IDs, Komma-getrennt)
       <input data-emu="${esc(p.id)}" value="${esc(p.emulate_tools.join(", "))}" placeholder="z. B. claude-sonnet-5-rptu" spellcheck="false">
       <small class="umuted" style="font-weight:400">Für Modelle, die keine Tool-Aufrufe bekommen: Die Tools werden im Prompt beschrieben und die Antwort ausgewertet.</small></label></div>` : ""}
+    ${p.type === "openwebui" && p.has_key ? `<div class="pform"><label class="wide">Modelle (Komma-getrennt)
+      <input data-mods="${esc(p.id)}" value="${esc((p.models || []).join(", "))}" placeholder="leer: die für den API-Schlüssel freigegebenen" spellcheck="false">
+      <small class="umuted" style="font-weight:400">Der Dienst listet auch Modelle, die über den API-Schlüssel nicht gehen. Gibt er neue frei, trag sie hier ein.</small></label></div>` : ""}
     <div class="prow">
-      ${p.login ? `<button data-act="login" data-pid="${esc(p.id)}">${p.logged_in ? "Erneut anmelden" : "Anmelden"}</button>` : ""}
+      ${p.login ? `<button data-act="login" data-pid="${esc(p.id)}">${p.has_key ? "Schlüssel ändern" : p.logged_in ? "Erneut anmelden" : "Anmelden"}</button>` : ""}
       ${p.logged_in ? `<button data-act="test" data-pid="${esc(p.id)}">Testen</button>` : ""}
       <span style="flex:1"></span>
-      ${p.logged_in && (p.login || p.has_key) ? `<button data-act="logout" data-pid="${esc(p.id)}">${p.login ? "Abmelden" : "Schlüssel entfernen"}</button>` : ""}
+      ${p.logged_in && (p.login || p.has_key) ? `<button data-act="logout" data-pid="${esc(p.id)}">${p.login && !p.has_key ? "Abmelden" : "Schlüssel entfernen"}</button>` : ""}
       <button data-act="remove" data-pid="${esc(p.id)}" data-name="${esc(p.name || p.id)}" style="color:var(--danger)">Entfernen</button>
     </div></div>`).join("");
   const types = Object.entries(providerTypes);
@@ -1663,7 +1716,7 @@ async function renderProviders() {
         <label>Typ<select id="pType">${types.map(([k, t]) => `<option value="${esc(k)}">${esc(t.label)}</option>`).join("")}</select></label>
         <label data-f="name">Name<input id="pName" placeholder="optional"></label>
         <label data-f="base_url" class="wide">Basis-URL<input id="pBase"></label>
-        <label data-f="api_key" class="wide">API-Schlüssel (optional bei lokalen Servern)<input id="pKey" type="password" autocomplete="off"></label>
+        <label data-f="api_key" class="wide">API-Schlüssel (optional bei lokalen Servern und Open WebUI)<input id="pKey" type="password" autocomplete="off"></label>
         <label data-f="models" class="wide">Modelle (Komma-getrennt, optional – sonst vom Server abgefragt)<input id="pModels" placeholder="gpt-4o, o3-mini"></label>
         <p class="umuted wide" id="pHint" style="margin:0"></p>
       </div>
@@ -1673,6 +1726,12 @@ async function renderProviders() {
     try {
       const r = await api(`/app/providers/${encodeURIComponent(i.dataset.icon)}`, json("PATCH", {icon_url: i.value}));
       i.value = r.provider.icon_url; provInfo[r.provider.id] = r.provider; renderList();
+    } catch (e) { notice("Speichern fehlgeschlagen", errMsg(e)); }
+  });
+  box.querySelectorAll("input[data-mods]").forEach(i => i.onchange = async () => {
+    try {
+      const r = await api(`/app/providers/${encodeURIComponent(i.dataset.mods)}`, json("PATCH", {models: i.value}));
+      i.value = r.provider.models.join(", "); await loadModels();
     } catch (e) { notice("Speichern fehlgeschlagen", errMsg(e)); }
   });
   box.querySelectorAll("input[data-emu]").forEach(i => i.onchange = async () => {
@@ -3642,7 +3701,7 @@ async function streamStep(msgs, step, ctrl) {
   if (r.status === 401) { showLogin(); throw new Error("Nicht angemeldet"); }
   if (!r.ok) {
     const t = await r.text(); let msg;
-    try { msg = JSON.parse(t).error?.message; } catch {}
+    try { const j = JSON.parse(t); msg = j.error?.message || (typeof j.detail === "string" ? j.detail : ""); } catch {}
     throw new Error(msg || `${r.status} ${t.slice(0, 300)}`);
   }
   const rd = r.body.getReader(), dec = new TextDecoder(); let buf = "";

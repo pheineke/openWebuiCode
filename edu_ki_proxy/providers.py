@@ -213,7 +213,13 @@ def remove(pid: str) -> None:
 
 
 def set_session(pid: str, session: dict | None) -> dict | None:
-    return update(pid, session=session)
+    """A login replaces an API key: the provider has one or the other."""
+    return update(pid, session=session, **({"api_key": ""} if session else {}))
+
+
+def set_key(pid: str, key: str) -> dict | None:
+    """An API key instead of a login."""
+    return update(pid, api_key=key, session=None)
 
 
 def mark_expired(pid: str) -> None:
@@ -238,7 +244,7 @@ def public(p: dict) -> dict:
     s = p.get("session") or {}
     out = {"id": p.get("id"), "type": p.get("type"), "name": p.get("name"), "base_url": p.get("base_url"),
            "logged_in": logged_in(p), "expired": bool(s.get("expired")), "user": s.get("user"),
-           "login": b.login if b else None, "icon_url": p.get("icon_url") or "", "icon": icon_source(p)}
+           "login": b.login if b else None, "history": bool(b and b.keeps_history(p)), "icon_url": p.get("icon_url") or "", "icon": icon_source(p)}
     if b:
         out.update(b.public(p))
         if b.native_tools:

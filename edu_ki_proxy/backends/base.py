@@ -70,6 +70,10 @@ class Backend:
         s = p.get("session") or {}
         return bool(s.get("token")) and not s.get("expired")
 
+    def keeps_history(self, p: dict) -> bool:
+        """Are this provider's chats stored there?  Otherwise the app stores them (chats.py)."""
+        return self.history
+
     def public(self, p: dict) -> dict:
         """Extra, non-secret fields for the UI."""
         return {}

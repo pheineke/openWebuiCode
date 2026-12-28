@@ -112,7 +112,7 @@ def _ow_provider(pid: str | None) -> dict:
 
 
 def _history_providers() -> list[dict]:
-    return [p for p in providers.load() if providers.logged_in(p) and backends.of(p).history]
+    return [p for p in providers.load() if providers.logged_in(p) and backends.of(p).keeps_history(p)]
 
 
 async def _each(items: list, fn) -> list:
@@ -460,6 +460,9 @@ async def provider_login(pid: str):
     b = backends.of(p)
     if not b.login:
         raise ProxyError("Dieser Anbieter braucht keine Anmeldung, nur einen API-Schlüssel.", 400)
+    if p.get("type") == "openwebui" and not (await shibboleth.info(p["base_url"]))["logins"]["website"]:
+        raise ProxyError(f"{p.get('name') or pid} gibt die Anmeldung der Webseite nicht mehr an Apps weiter. "
+                         "Bitte einen API-Schlüssel verwenden.", 400)
     task = _login_tasks.get(pid)
     if not task or task.done():
         task = asyncio.create_task(asyncio.to_thread(auth.interactive_login, p, b))
@@ -474,6 +477,26 @@ async def provider_login(pid: str):
     return {"logged_in": True, "provider": providers.public(providers.get(pid) or p)}
 
 
+class KeyReq(BaseModel):
+    api_key: str
+
+
+@app.post("/app/providers/{pid}/key")
+async def provider_key(pid: str, body: KeyReq):
+    """An Open WebUI instance with a personal API key instead of a login; tried first, stored only when it works."""
+    p, key = _provider(pid), body.api_key.strip()
+    if p.get("type") != "openwebui":
+        raise ProxyError("Nur für Open WebUI.", 400)
+    if not key.isascii() or not key.isprintable() or " " in key or not key:
+        raise ProxyError("Bitte den API-Schlüssel einfügen.", 400)
+    try:
+        await backends.of(p).check_key({**p, "api_key": key, "session": None})
+    except ProxyError as e:             # 401 would mean "log in" to the page; here it is just a wrong key
+        raise ProxyError(e.message, 400 if e.status == 401 else e.status) from e
+    providers.set_key(pid, key)
+    return {"logged_in": True, "provider": providers.public(providers.get(pid) or p)}
+
+
 # ---- Shibboleth login in the app's own form (no browser) ----------------------------------------
 def _shib_provider(pid: str) -> dict:
     p = _provider(pid)
@@ -484,7 +507,8 @@ def _shib_provider(pid: str) -> dict:
 
 @app.get("/app/providers/{pid}/shib")
 async def shib_info(pid: str):
-    """Can this provider log in through our own form, with which universities, and the last choice."""
+    """Can this provider log in through our own form, with which universities, the last choice, and which
+    logins the service takes at all ("logins"; none: an API key)."""
     p = _shib_provider(pid)
     info = await shibboleth.info(p["base_url"])
     last = p.get("shib") or {}
@@ -651,7 +675,7 @@ async def app_models():
         except Exception:
             models = []
         return {"id": p.get("id"), "name": p.get("name"), "type": p.get("type"),
-                "logged_in": providers.logged_in(p), "models": models}
+                "logged_in": providers.logged_in(p), "history": backends.of(p).keeps_history(p), "models": models}
     return {"providers": await _each(providers.load(), one)}
 
 
@@ -713,7 +737,7 @@ async def chat_save(req: dict):
 def _chat_candidates(provider: str | None) -> list[dict]:
     if provider:
         p = providers.get(provider)
-        return [p] if p and providers.logged_in(p) and backends.of(p).history else []
+        return [p] if p and providers.logged_in(p) and backends.of(p).keeps_history(p) else []
     return _history_providers()
 
 
