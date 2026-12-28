@@ -2,17 +2,20 @@
 
 Requests carry the captured session (cookies + bearer token).  When the front door's session
 runs out it answers 3xx to its login page; Open WebUI itself answers 401.  Either way one silent
-refresh from the persistent browser profile is tried before giving up.
+refresh is tried before giving up: a browser session (0.14.2+) rotates its HTTP-only cookies through
+Open WebUI's refresh endpoint (with the university's session or the browser profile as a fallback).
 
 Since 0.14.2 Open WebUI keeps the website's token in HTTP-only cookies, and an instance can turn off
-sessions for anything but browsers (ENABLE_BEARER_SESSIONS=false).  EDU-KI-RLP does; for programs it
-offers a personal API key instead.  With a key there is no session to refresh, and its requests do
-not show up as chats, so the app keeps those chats itself.
+sessions for anything but browsers (ENABLE_BEARER_SESSIONS=false).  EDU-KI-RLP does; logging in through
+Shibboleth as a browser restores access to every model the instance lists.  A personal API key still
+works as a fallback, but there is no session to refresh, and its requests do not show up as chats, so
+the app keeps those chats itself.
 """
 import asyncio
 import http.cookiejar
 import json
 import re
+import time
 import weakref
 from urllib.parse import quote, urlparse
 
@@ -20,7 +23,7 @@ import httpx
 from fastapi import Request
 from fastapi.responses import StreamingResponse
 
-from .. import auth, shibboleth, usage
+from .. import auth, browsersession, shibboleth, usage
 from .base import Backend, ProxyError, relay, token
 
 HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade",
@@ -58,7 +61,12 @@ def _credentials(p: dict) -> dict:
     """Request headers for this provider: its API key if it has one, else the captured session."""
     if p.get("api_key"):
         return {"Authorization": f"Bearer {p['api_key']}", "Accept-Encoding": "identity"}
-    return _headers(p.get("session") or {})
+    state = p.get("session") or {}
+    if state.get("browser"):
+        # Cookies only: Open WebUI refuses bearer auth beside browser sessions.
+        return {**browsersession.browser_headers(p.get("base_url") or ""),
+                "Cookie": auth.cookie_header(state), "Accept-Encoding": "identity"}
+    return _headers(state)
 
 
 def _detail(resp: httpx.Response) -> str:
@@ -85,14 +93,19 @@ def _expired(resp: httpx.Response) -> bool:
 class OpenWebUI(Backend):
     type = "openwebui"
     label = "Open WebUI"
-    hint = ("Basis-URL der Instanz, z. B. https://chat.example.de. Mit API-Schlüssel (in Open WebUI unter Einstellungen) "
-            "ist keine Anmeldung nötig; ohne läuft sie im App-Fenster.")
+    hint = ("Basis-URL der Instanz, z. B. https://chat.example.de. Mit Shibboleth davor meldest du dich im "
+            "eigenen Formular an, sonst im App-Fenster. Alternativ genügt ein API-Schlüssel (in Open WebUI unter Einstellungen).")
     login = "window"
     fields = ("name", "base_url", "api_key")
     history = True
 
     def logged_in(self, p: dict) -> bool:
-        return bool(p.get("api_key")) or super().logged_in(p)
+        if p.get("api_key"):
+            return True
+        s = p.get("session") or {}
+        if s.get("browser"):
+            return bool(s.get("token") or browsersession.cookie_value(s.get("cookies"), "token")) and not s.get("expired")
+        return super().logged_in(p)
 
     def keeps_history(self, p: dict) -> bool:
         return not p.get("api_key")
@@ -105,17 +118,33 @@ class OpenWebUI(Backend):
         return base + "/static/favicon.png" if base else ""      # the instance's own favicon (Open WebUI's, or the admin's)
 
     async def silent_login(self, p: dict) -> dict:
-        """Logged in with the app's own form: the university's session still knows the person, so a
-        new Shibboleth round needs no password.  Otherwise the browser profile, as before."""
-        shib = (p.get("session") or {}).get("shib")
+        """A browser session rotates its refresh cookie first; if that fails, the university's
+        session (a new Shibboleth round needs no password) or the browser profile is tried."""
+        s = p.get("session") or {}
+        if s.get("browser"):
+            try:
+                fresh = await browsersession.refresh_browser(p["base_url"], s.get("cookies") or [], s.get("browser_key"))
+            except (browsersession.BrowserRefreshError, httpx.HTTPError):
+                pass
+            else:
+                cookies = fresh["cookies"]
+                state = {**s, "cookies": cookies, "token": browsersession.cookie_value(cookies, "token"),
+                         "browser": True, "captured_at": int(time.time())}
+                state.pop("expired", None)
+                if fresh.get("key"):
+                    state["browser_key"] = fresh["key"]
+                return state
+        shib = s.get("shib")
         if shib and shib.get("entity_id"):
             return await shibboleth.refresh(p["base_url"], shib)
         return await super().silent_login(p)
 
     def check_session(self, p: dict, state: dict) -> bool:
+        base = (p.get("base_url") or "").rstrip("/")
+        headers = {**browsersession.browser_headers(base), "Cookie": auth.cookie_header(state),
+                   "Accept-Encoding": "identity"} if state.get("browser") else _headers(state)
         try:
-            r = httpx.get((p.get("base_url") or "").rstrip("/") + "/api/v1/auths/", headers=_headers(state),
-                          timeout=20, follow_redirects=False)
+            r = httpx.get(base + "/api/v1/auths/", headers=headers, timeout=20, follow_redirects=False)
         except httpx.HTTPError:
             return True
         if _expired(r):

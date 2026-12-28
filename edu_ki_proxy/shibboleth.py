@@ -5,7 +5,8 @@ The way a browser goes, done with plain HTTP:
     SP  /Shibboleth.sso/Login?entityID=<university IdP>   ->  IdP (redirects, maybe a storage check page)
     IdP login form (username + password)                  ->  IdP answers with an auto-submit SAML form
     SAML form posted to the SP                             ->  SP session cookie (_shibsession_...)
-    Open WebUI /api/v1/auths/signin                        ->  token (the SP passes the user in a trusted header)
+    Open WebUI /api/v1/auths/signin                        ->  browser-session cookies or token
+                                                               (the SP passes the user in a trusted header)
 
 Pages that need a person (attribute release consent, terms of use, a one-time code) are not
 answered here: they are described as a form (``Ask``) for the app to show, and the answer is sent
@@ -26,7 +27,7 @@ from urllib.parse import quote, urljoin, urlparse
 
 import httpx
 
-from . import trace
+from . import browsersession, trace
 
 UA = "Mozilla/5.0 (X11; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0 EDU-KI-Code"
 HEADERS = {"User-Agent": UA, "Accept": "text/html,application/xhtml+xml,*/*;q=0.8",
@@ -432,25 +433,49 @@ class Flow:
 
     async def _finish(self) -> dict:
         t = time.monotonic()
-        r = await self.cli.post(self.base + "/api/v1/auths/signin", json={"email": "", "password": ""})
+        # As the website: Open WebUI 0.14.2+ sets HTTP-only session cookies instead of a JSON token
+        # and only does so for browser-looking requests (ENABLE_BEARER_SESSIONS=false refuses the rest).
+        r = await self.cli.post(self.base + "/api/v1/auths/signin",
+                                headers=browsersession.browser_headers(self.base, json_body=True),
+                                json={"email": "", "password": ""})
         trace.log("shib hop", method="POST", host=r.url.host, path=r.url.path, status=r.status_code,
                   ms=round((time.monotonic() - t) * 1000))
         try:
             d = r.json()
         except ValueError:
             d = {}
-        if r.status_code != 200 or not d.get("token"):
+        if r.status_code != 200:
             why = (d.get("detail") if isinstance(d, dict) else None) or f"HTTP {r.status_code}"
             if "bearer sessions are disabled" in str(why).lower():
                 raise NeedKey(f"{self.host} nimmt keine Anmeldung aus Apps mehr an. Bitte einen API-Schlüssel verwenden.")
             raise ShibError(f"Die Hochschule hat dich angemeldet, aber der Dienst hat abgelehnt: {why} "
                             "Vermutlich gibt die Hochschule die nötigen Angaben (z. B. die E-Mail) an diesen Dienst noch nicht weiter.")
         on_sp = lambda c: _host_match(self.host, c.domain)
-        return {"token": d["token"], "user_agent": UA, "captured_at": int(time.time()),
-                "user": {"name": d.get("name"), "email": d.get("email")},
-                "cookies": [{k: c[k] for k in ("name", "value", "domain", "path")} for c in _cookies_out(self.cli.cookies, on_sp)],
-                "shib": {"entity_id": self.entity_id, "username": self.username,
-                         "cookies": _cookies_out(self.cli.cookies, lambda c: not on_sp(c))}}
+        save = lambda cs: [{k: c[k] for k in ("name", "value", "domain", "path")} for c in cs]
+        state = {"user_agent": UA, "captured_at": int(time.time()),
+                 "user": {"name": d.get("name"), "email": d.get("email")},
+                 "cookies": save(_cookies_out(self.cli.cookies, on_sp)),
+                 "shib": {"entity_id": self.entity_id, "username": self.username,
+                          "cookies": _cookies_out(self.cli.cookies, lambda c: not on_sp(c))}}
+        if d.get("token"):          # Open WebUI < 0.14.2 (or bearer sessions enabled without browser headers)
+            state["token"] = d["token"]
+            return state
+        state["browser"] = True
+        binding = (r.headers.get("x-webui-session-binding") or "").lower() == "required"
+        if binding or not browsersession.cookie_value(state["cookies"], "token"):
+            # Browser session binding: the sign-in only sets the refresh cookie; the first refresh
+            # registers this app's key (an ECDSA P-256 proof) and hands out the token cookie.
+            try:
+                fresh = await browsersession.refresh_browser(self.base, state["cookies"], None)
+            except (browsersession.BrowserRefreshError, httpx.HTTPError) as e:
+                raise ShibError(f"Die Anmeldung hat geklappt, aber die Sitzung ließ sich nicht einrichten: {e}") from e
+            state["cookies"] = save(fresh["cookies"])
+            if fresh.get("key"):
+                state["browser_key"] = fresh["key"]
+        state["token"] = browsersession.cookie_value(state["cookies"], "token")
+        if not state["token"]:
+            raise ShibError(f"Die Hochschule hat dich angemeldet, aber {self.host} hat keine Sitzung geliefert.")
+        return state
 
 
 def describe(form: Form, page: Page) -> dict:
@@ -508,7 +533,7 @@ _EDUKI_OWUI = [
     ("Sonstige", "VCRP", "https://kraftwerk.vcrp.de/idp/shibboleth", "ok"),
 ]
 BUILTIN = {"chat-test.edu-ki-rlp.de": _EDUKI_OWUI}
-KEY_ONLY = {"chat-test.edu-ki-rlp.de"}      # took no logins from apps in 2026-12; what the service says itself counts
+KEY_ONLY = {"chat-test.edu-ki-rlp.de"}      # website token is HTTP-only since 0.14.2; our own form logs in via cookies
 _cache: dict = {}        # base url -> (time, info)
 _loading: dict = {}      # base url -> task reading it anew
 
@@ -564,12 +589,13 @@ def listed_name(base_url: str, entity_id: str) -> str | None:
 def _logins(features: dict | None, host: str) -> dict:
     """Which logins an Open WebUI takes, from the features in its public /api/config (None: unknown).
 
-    app: a token for a client that is no browser, as this app's own form asks for.  Since 0.14.2 an instance
-    can turn that off ("auth_sessions": false).  website: the website leaves its token where the app can read
-    it.  Since 0.14.2 (known by the idle timeout it announces) the token is in HTTP-only cookies instead."""
+    app: this app's own Shibboleth form can log in, with browser-session cookies since 0.14.2 (or a token on
+    older versions), also when the instance turns bearer sessions off ("auth_sessions": false).
+    website: the website leaves its token where the app can read it.  Since 0.14.2 (known by the idle timeout
+    it announces) the token is in HTTP-only cookies instead."""
     if features is None:
-        return {"app": host not in KEY_ONLY, "website": host not in KEY_ONLY}
-    return {"app": features.get("auth_sessions") is not False, "website": "browser_session_idle_timeout" not in features}
+        return {"app": True, "website": host not in KEY_ONLY}
+    return {"app": True, "website": "browser_session_idle_timeout" not in features}
 
 
 def _info(available: bool, idps: list, logins: dict) -> dict:

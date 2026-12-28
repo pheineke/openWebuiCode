@@ -1,7 +1,7 @@
 # EDU-KI Code
 
-Desktop-App für KI-Chats mit mehreren Anbietern: Open WebUI (voreingestellt: EDU-KI-RLP, seit Dezember 2026
-mit [persönlichem API-Schlüssel](#edu-ki-rlp-api-schlüssel-statt-anmeldung)) und beliebige **OpenAI-kompatible APIs** (OpenAI, OpenRouter, die DeepSeek-API, Ollama,
+Desktop-App für KI-Chats mit mehreren Anbietern: Open WebUI (voreingestellt: EDU-KI-RLP, mit
+[Anmeldung über die Hochschule oder persönlichem API-Schlüssel](#edu-ki-rlp-anmeldung-und-api-schlüssel)) und beliebige **OpenAI-kompatible APIs** (OpenAI, OpenRouter, die DeepSeek-API, Ollama,
 LM Studio, andere Open-WebUI-Instanzen). Du meldest dich bei einem oder mehreren
 Anbietern an und wählst im Chat aus allen verfügbaren Modellen.
 
@@ -95,8 +95,8 @@ funktioniert auch über einen Symlink, etwa `ln -s "$PWD/start.sh" ~/.local/bin/
 
 Beim ersten Start siehst du den Anmeldebildschirm mit allen eingerichteten Anbietern.
 
-- **EDU-KI-RLP**: mit einem persönlichen API-Schlüssel, siehe
-  [unten](#edu-ki-rlp-api-schlüssel-statt-anmeldung).
+- **EDU-KI-RLP**: Anmeldung über die Hochschule (Shibboleth) im eigenen Formular der App; alternativ ein
+  persönlicher API-Schlüssel, siehe [unten](#edu-ki-rlp-anmeldung-und-api-schlüssel).
 - **Andere Open WebUI hinter Shibboleth**: Die App hat ein eigenes Anmeldeformular, ganz ohne Browser.
   Du wählst deine Hochschule, gibst Benutzername und Passwort ein, und die App spielt den Shibboleth-Ablauf
   selbst durch (Hochschule → SAML → Open WebUI). Benutzername und Passwort gehen nur an deine Hochschule; das
@@ -115,16 +115,24 @@ Anmeldebildschirm; Hochschule und Benutzername sind dann schon eingetragen. Abme
 (Einstellungen) → **Abmelden** unten links (alle) oder → **Anbieter** → Abmelden (einer). Weitere Anbieter hinzufügen:
 **Strg+,** → **Anbieter**.
 
-### EDU-KI-RLP: API-Schlüssel statt Anmeldung
+### EDU-KI-RLP: Anmeldung und API-Schlüssel
 
-Seit dem Update auf Open WebUI 0.14 (Dezember 2026) nimmt EDU-KI-RLP keine Anmeldungen aus Apps mehr an; alte
-Sitzungen der App sind ungültig. Für eigene Programme gibt es stattdessen einen persönlichen API-Schlüssel:
+Seit Open WebUI 0.14 (Dezember 2026) legt EDU-KI-RLP die Sitzung der Webseite in HTTP-only-Cookies ab;
+Anmeldungen ohne Browser (Bearer-Token) nimmt der Dienst nicht mehr an. Die App meldet sich deshalb im
+eigenen Formular über deine Hochschule an und verwendet danach die Browser-Sitzung wie die Webseite: alle
+Modelle, die die Instanz listet – nicht nur die vier RARP-Modelle eines API-Schlüssels –, und deine Chats
+bleiben in Open WebUI. Die kurze Sitzung wird automatisch über das Refresh-Cookie aufgefrischt; läuft auch
+die ab, meldet sich die App still über die noch gültige Sitzung bei deiner Hochschule neu an (ohne Passwort,
+bis die Hochschule dich wieder fragt).
+
+Alternativ gibt es weiterhin einen persönlichen API-Schlüssel:
 
 1. Im Browser bei [Open WebUI](https://chat-test.edu-ki-rlp.de/settings/profile) anmelden, **Einstellungen → Profil**,
    ganz unten **API-Schlüssel** anlegen. Er wird nur einmal vollständig angezeigt.
-2. In der App bei EDU-KI-RLP auf **Anmelden** und den Schlüssel einfügen.
+2. In der App bei EDU-KI-RLP auf **Anmelden** und unter dem Formular **Stattdessen einen API-Schlüssel verwenden**
+   wählen.
 
-Was dabei anders ist ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/docs/de/), Stand Dezember 2026):
+Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/docs/de/), Stand Dezember 2026):
 
 - Nur die Sprachmodelle der RARP gehen: `kolibri-1`, `gpt-oss-120b`, `deepseek-v4.1-flash`, `qwen3.8-flash-next`.
   GWDG- und kommerzielle Modelle (z. B. Claude) und Assistenten nicht. Kommen Modelle dazu: **Einstellungen →
@@ -222,8 +230,9 @@ Repositories).
 
 Unter **Einstellungen → Anbieter** kannst du weitere Dienste hinzufügen:
 
-- **Open WebUI:** Basis-URL der Instanz. Mit Shibboleth davor meldest du dich im eigenen Formular der App an,
-  sonst auf der Webseite im App-Fenster. Oder mit einem API-Schlüssel der Instanz; dann speichert die App die Chats lokal.
+- **Open WebUI:** Basis-URL der Instanz. Mit Shibboleth davor meldest du dich im eigenen Formular der App an
+  (auch bei Instanzen, die nur Browser-Sitzungen erlauben), sonst auf der Webseite im App-Fenster. Oder mit
+  einem API-Schlüssel der Instanz; dann speichert die App die Chats lokal.
 - **OpenAI-kompatibel:** Basis-URL inkl. `/v1` und API-Schlüssel, z. B. OpenAI, OpenRouter, Gemini
   (`https://generativelanguage.googleapis.com/v1beta/openai`) oder die DeepSeek-API (`https://api.deepseek.com/v1`).
   Für Ollama/LM Studio auf `127.0.0.1` ist kein Schlüssel nötig. Modelle kannst du optional als Komma-Liste

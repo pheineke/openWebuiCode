@@ -2,5 +2,6 @@ fastapi
 uvicorn
 websockets      # Terminal (WebSocket)
 httpx
+cryptography    # Browser-Sitzungen mit Schlüsselbindung (Open WebUI 0.14.2+)
 playwright      # Chromium-Login (Ausweichweg) und stille Neuanmeldung
 pypdf           # Text aus PDF-Anhängen
