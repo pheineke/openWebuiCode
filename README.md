@@ -146,8 +146,10 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
 - **Ordner** (unter dem Eingabefeld, links): Arbeitsordner wählen; im Auswahlfenster legt **Neuer Ordner**
   einen an. Dann darf das Modell dort lesen, ändern und Befehle ausführen, [abgeschottet](#abschottung) im Ordner
   (Schild im Ordner-Chip; rot: nicht abgeschottet). Schreiben und Befehle fragen nach, außer du stellst rechts neben
-  dem Modell „Auto“ ein. Im selben Menü, pro Chat: **Abschottung** (an; aus heißt: Befehle laufen mit deinen
-  Rechten, jeder wird einzeln bestätigt) und **Internet für Befehle** (aus), z. B. für `pip install`.
+  dem Modell „Auto“ ein. Im selben Menü, pro Chat: **Full Auto** (keine Rückfrage mehr, auch nicht bei Befehlen
+  ohne Abschottung; beim Einschalten musst du jedes Mal bestätigen, dass das Modell das System beschädigen kann),
+  **Abschottung** (an; aus heißt: Befehle laufen mit deinen Rechten, ohne Full Auto wird jeder einzeln bestätigt)
+  und **Internet für Befehle** (aus), z. B. für `pip install`.
 - **Unter jeder Nachricht** (beim Darüberfahren): Kopieren; bei deinen Nachrichten **Bearbeiten**, bei Antworten
   **Neu generieren** mit dem gerade gewählten Modell. Beides legt eine neue Version an, mit ‹ › wechselst du
   zwischen den Versionen. **Ab hier neuer Chat** setzt das Gespräch bis zu dieser Nachricht in einem neuen Chat
@@ -178,7 +180,7 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
   Programme laufen [abgeschottet](#abschottung) in einem eigenen Ordner, mit Internet, aber ohne deine Dateien und
   ohne Zugang zu deinem Rechner; dann laufen ihre Aufrufe bei „Auto“ ohne Rückfrage. Braucht ein Server Dateien
   oder Programme außerhalb, schalte bei ihm die **Abschottung** aus: Dann wird jeder Aufruf bestätigt, auch bei
-  „Auto“. Server mit Adresse laufen beim Anbieter; ihre Aufrufe folgen dem Modus des Chats.
+  „Auto“ (außer bei Full Auto). Server mit Adresse laufen beim Anbieter; ihre Aufrufe folgen dem Modus des Chats.
 - **Infokarten**: Unter **+** (standardmäßig an, die Wahl gilt pro Chat und als Vorgabe für neue). Das Modell kann
   dann Übersichten, Vergleiche, Zeitleisten oder einfache Diagramme als Karte aus HTML und CSS zeigen; im Text ist
   das ein Codeblock mit der Sprache `card`. Die Karte läuft abgeschottet: ohne JavaScript, ohne Formulare und ohne
@@ -386,10 +388,11 @@ läuft jeder Befehl des Modells (`bash`) lokal in [bubblewrap](https://github.co
 
 Nicht abgeschottet sind Befehle auf SSH-Servern, auf Rechnern ohne bubblewrap oder wo es nicht startet, und in
 Chats, in denen du die **Abschottung** ausschaltest (z. B. für `nix-shell -p …`): Dort fragt die App vor jedem
-einzelnen, auch bei „Auto“. Dasselbe gilt für MCP-Server: Ein Programm läuft abgeschottet wie ein Befehl, mit
+einzelnen, auch bei „Auto“ – nur **Full Auto** überspringt nach ausdrücklicher Bestätigung alle Rückfragen.
+Dasselbe gilt für MCP-Server: Ein Programm läuft abgeschottet wie ein Befehl, mit
 Internet über `pasta` und einem eigenen Ordner statt des Arbeitsordners; so erreicht auch der eingebaute Browser
 weder deine Dateien noch diese App. Geht das nicht (kein bubblewrap oder kein `passt`) oder ist die Abschottung
-beim Server aus, fragt die App vor jedem seiner Aufrufe. Was die Abschottung nicht abdeckt: Dateien im Ordner sieht der Anbieter des
+beim Server aus, fragt die App vor jedem seiner Aufrufe (außer bei Full Auto). Was die Abschottung nicht abdeckt: Dateien im Ordner sieht der Anbieter des
 Modells; Code, den das Modell schreibt und den du später selbst startest (`npm run …`, ein Makefile), läuft mit
 deinen Rechten. Wählst du dein ganzes Home-Verzeichnis als Arbeitsordner, ist auch alles darin freigegeben.
 

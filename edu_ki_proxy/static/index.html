@@ -440,8 +440,12 @@ details.think div{white-space:pre-wrap;border-left:2px solid var(--line);padding
 .dcard h3{font-size:16px}
 .dcard p{margin:0 0 6px;color:var(--muted);font-size:14px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
 .dcard .prow{margin-top:6px}
-#dialog .dcard input{font:inherit;font-size:14px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none}
-#dialog .dcard input:focus{border-color:var(--accent)}
+.dcard .dcheck{display:flex;gap:8px;align-items:flex-start;margin:2px 0 4px;font-size:13.5px;line-height:1.4;color:var(--text);cursor:pointer}
+.dcard .dcheck[hidden]{display:none}
+#dialog .dcard input:not([type=checkbox]){font:inherit;font-size:14px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:8px 10px;outline:none}
+#dialog .dcard input:not([type=checkbox]):focus{border-color:var(--accent)}
+#dialog .dcard .dcheck input[type=checkbox]{flex:none;width:16px;height:16px;margin:2px 0 0;padding:0;accent-color:var(--accent);cursor:pointer}
+#dialog .dcard .prow button:disabled{opacity:.45;cursor:default}
 #chatMenu .fly{max-height:50vh;overflow:auto}
 .prow button.ok.danger{background:var(--danger);border-color:var(--danger);color:var(--panel)}
 .msg{max-width:780px}
@@ -490,6 +494,7 @@ main.newchat .hello{padding-top:0}
 #permMenu .item.off{cursor:default}
 #permMenu .item.off .switch{opacity:.5}
 #permMenu .item.warn .mi{color:var(--danger)}
+#permMenu .item[data-v=full] .mi,#permMenu .item[data-v=full] .mrow>span{color:var(--danger)}
 .call .note{padding:8px 10px 0;font-size:12px;color:var(--danger)}
 .menu .item small.d{display:block;margin:2px 0 0;font-size:12px;white-space:normal}
 .plainbtn{display:inline-flex;align-items:center;gap:4px;border:0;background:none;color:var(--muted);font:inherit;font-size:13px;padding:4px 6px;border-radius:6px;max-width:260px}
@@ -837,7 +842,7 @@ body.dragging iframe,body.dragging #tbody{pointer-events:none}
       <div class="menuwrap" id="permWrap" style="display:none">
         <button class="plainbtn" id="permBtn" type="button" title="Rückfragen"><span></span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
         <div class="menu r" id="permMenu"></div>
-        <select id="perm" hidden><option value="ask">Mit Rückfrage</option><option value="auto">Auto</option></select>
+        <select id="perm" hidden><option value="ask">Mit Rückfrage</option><option value="auto">Auto</option><option value="full">Full Auto</option></select>
       </div>
       <div class="menuwrap">
         <button class="plainbtn" id="modelBtn" type="button" title="Modell"><img class="micon sm" id="modelIcon" alt="" hidden><span></span><svg viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg></button>
@@ -870,7 +875,9 @@ body.dragging iframe,body.dragging #tbody{pointer-events:none}
 <div class="overlay" id="lightbox"><div class="lbox"></div></div>
 <div class="menu" id="chatMenu"></div>
 <div class="overlay" id="dialog"><div class="pcard dcard" role="alertdialog" aria-modal="true" aria-labelledby="dTitle" aria-describedby="dText">
-  <h3 id="dTitle"></h3><p id="dText"></p><input id="dInput" hidden spellcheck="false" autocomplete="off">
+  <h3 id="dTitle"></h3><p id="dText"></p>
+  <label class="dcheck" id="dCheckRow" hidden><input type="checkbox" id="dCheck"><span id="dCheckText"></span></label>
+  <input id="dInput" hidden spellcheck="false" autocomplete="off">
   <div class="prow"><button id="dCancel" type="button">Abbrechen</button><button class="ok" id="dOk" type="button">OK</button></div>
 </div></div>
 <div class="overlay" id="search"><div class="pcard scard">
@@ -969,15 +976,21 @@ const errMsg = e => { let m = String(e && e.message || e); try { m = JSON.parse(
 
 // The app's own dialogs instead of confirm()/alert(): the window draws those itself, unstyled, in English and
 // titled with the page's address. Resolves true for the main button, false for cancel, Escape or a click outside.
-function dialog({title, text = "", ok = "OK", cancel = "Abbrechen", danger = false, input = null}) {
+function dialog({title, text = "", ok = "OK", cancel = "Abbrechen", danger = false, input = null, check = null}) {
   // input: {value, placeholder}: a text field; resolves to its text then (null when cancelled)
+  // check: a label for a required checkbox; the main button stays disabled until it is ticked
   return new Promise(resolve => {
-    const d = $("dialog"), back = document.activeElement, field = $("dInput");
+    const d = $("dialog"), back = document.activeElement, field = $("dInput"), okBtn = $("dOk");
+    const checkRow = $("dCheckRow"), chk = $("dCheck");
     $("dTitle").textContent = title; $("dText").textContent = text; $("dText").hidden = !text;
     field.hidden = !input; field.value = input ? input.value || "" : ""; field.placeholder = input ? input.placeholder || "" : "";
-    $("dOk").textContent = ok; $("dOk").classList.toggle("danger", danger);
+    checkRow.hidden = !check; chk.checked = false; $("dCheckText").textContent = check || "";
+    chk.onchange = () => { okBtn.disabled = !!check && !chk.checked; };
+    okBtn.disabled = !!check;
+    okBtn.textContent = ok; okBtn.classList.toggle("danger", danger);
     $("dCancel").textContent = cancel || ""; $("dCancel").hidden = !cancel;
     const close = v => {
+      if (check && v && !chk.checked) return chk.focus();               // risk must be acknowledged
       if (input && v && !field.value.trim()) return field.focus();      // a name is needed: stay open
       d.classList.remove("on"); document.removeEventListener("keydown", keys, true);
       if (back && back.focus) back.focus();
@@ -988,11 +1001,12 @@ function dialog({title, text = "", ok = "OK", cancel = "Abbrechen", danger = fal
       e.preventDefault(); e.stopImmediatePropagation();
       close(e.key === "Enter" && document.activeElement !== $("dCancel"));
     };
-    $("dOk").onclick = () => close(true); $("dCancel").onclick = () => close(false);
+    okBtn.onclick = () => close(true); $("dCancel").onclick = () => close(false);
     d.onclick = e => { if (e.target === d) close(false); };
     document.addEventListener("keydown", keys, true);
     d.classList.add("on");
-    if (input) { field.focus(); field.select(); } else (danger && cancel ? $("dCancel") : $("dOk")).focus();   // deleting needs a deliberate click
+    if (check) chk.focus();
+    else if (input) { field.focus(); field.select(); } else (danger && cancel ? $("dCancel") : okBtn).focus();   // deleting needs a deliberate click
   });
 }
 const notice = (title, text = "") => dialog({title, text, cancel: null});
@@ -2593,7 +2607,7 @@ function forkAt(m) {
   const old = chat;
   editId = null;
   chat = {id: null, title: `${old.title || "Chat"} – Abzweig`, model: old.model, provider: modelProvider(old.model),
-          source: modelIsOW(old.model) ? "openwebui" : "local", conn: old.conn, workdir: old.workdir, perm: old.perm,
+          source: modelIsOW(old.model) ? "openwebui" : "local", conn: old.conn, workdir: old.workdir, perm: old.perm === "full" ? "ask" : old.perm,
           skills: [...(old.skills || [])], webSearch: !!old.webSearch, cards: !!old.cards, net: !!old.net, sandboxOff: !!old.sandboxOff, mcp: [...(old.mcp || [])], project: old.project || null, updated_at: 0,
           history: {messages: Object.fromEntries(path.map(x => [x.id, x])), currentId: path.length ? path[path.length - 1].id : null}};
   if (m.role === "user") {
@@ -2660,6 +2674,7 @@ function render() {
   sbx.innerHTML = chat.workdir ? (boxed() ? SHIELD_OK : SHIELD_NO) : "";
   sbx.className = "sbx" + (chat.workdir && !boxed() ? " no" : "");
   $("folder").title = chat.workdir ? `${chat.workdir}\n${boxed() ? "Befehle des Modells laufen abgeschottet in diesem Ordner"
+    : chat.perm === "full" ? "Nicht abgeschottet: Befehle des Modells laufen ohne Rückfrage mit deinen Rechten"
     : "Nicht abgeschottet: Befehle des Modells laufen mit deinen Rechten, jeder wird einzeln bestätigt"}` : "Arbeitsordner wählen";
   $("folder").classList.toggle("on", !!chat.workdir);
   $("permWrap").style.display = chat.workdir ? "" : "none";
@@ -2746,7 +2761,20 @@ $("sAdd").onclick = async () => {
 };
 $("sshModal").addEventListener("keydown", e => { if (e.key === "Enter" && e.target.tagName === "INPUT" && e.target.type !== "checkbox") { e.preventDefault(); $("sAdd").click(); } });
 document.addEventListener("click", () => { $("modeMenu").classList.remove("on"); $("folderMenu").classList.remove("on"); });
-$("perm").onchange = () => { chat.perm = $("perm").value; };
+$("perm").onchange = async () => {
+  const next = $("perm").value, prev = chat.perm;
+  if (next === "full" && prev !== "full") {
+    const ok = await dialog({
+      title: "Full Auto aktivieren?",
+      text: "Das Modell kann jetzt jeden Befehl ohne Rückfrage ausführen und jede Datei ändern. Ist die Abschottung aus oder nicht verfügbar, läuft das mit deinen Rechten. Wenn das Modell halluziniert oder sich irrt, kann es das System beschädigen oder Daten zerstören.",
+      check: "Ich habe verstanden, dass das Modell das System beschädigen kann.",
+      ok: "Ja", danger: true,
+    });
+    if (!ok) { $("perm").value = prev; $("perm").refreshLabel(); return; }
+  }
+  chat.perm = next;
+  render();
+};
 
 // The menus under the input open up or down, whichever side has the room (the input is in the middle
 // of an empty chat, at the bottom otherwise); a long list scrolls within the space there is.
@@ -2785,7 +2813,7 @@ function bindDropdown(sel, btn, menu, describe, icon) {
 }
 // The model's commands run in a sandbox around the folder (server: sandbox.py) when this computer has bubblewrap
 // and it starts here; not on SSH hosts, nor in chats where the person switched it off. Unsandboxed commands are
-// confirmed one by one, also in Auto mode.
+// confirmed one by one, also in Auto mode, unless Full Auto is on.
 let SANDBOX = {local: false, net: false};     // from /app/status; when bubblewrap does not start, also what it said
 const boxed = () => !!(chat && chat.workdir && !chat.conn && SANDBOX.local && !chat.sandboxOff);
 const SHIELD_OK = '<svg viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.2-2.9 7.8-7 9.5-4.1-1.7-7-5.3-7-9.5V6z"/><path d="M9 12l2.2 2.2L15 10.4"/></svg>';
@@ -2793,9 +2821,11 @@ const SHIELD_NO = '<svg viewBox="0 0 24 24"><path d="M12 3l7 3v5.5c0 4.2-2.9 7.8
 const PERM_ICON = {
   ask: SHIELD_OK,                                                                                                              // shield: you approve
   auto: '<svg viewBox="0 0 24 24"><path d="M13 3L5 13.5h6.5L11 21l8-10.5h-6.5z"/></svg>',                                       // lightning
+  full: '<svg viewBox="0 0 24 24"><path d="M12 3L2.7 19.5h18.6z"/><path d="M12 9v5M12 17h.01"/></svg>',                         // warning triangle
 };
 bindDropdown($("perm"), $("permBtn"), $("permMenu"), v => ({ask: "Vor Änderungen und Befehlen fragen",
-  auto: boxed() ? "Ohne Rückfrage; Befehle bleiben abgeschottet im Ordner" : "Dateien ohne Rückfrage; Befehle fragen trotzdem (nicht abgeschottet)"})[v],
+  auto: boxed() ? "Ohne Rückfrage; Befehle bleiben abgeschottet im Ordner" : "Dateien ohne Rückfrage; Befehle fragen trotzdem (nicht abgeschottet)",
+  full: "Ohne jede Rückfrage, auch ohne Abschottung – kann das System beschädigen"})[v],
   v => PERM_ICON[v]);
 // Below the modes, per chat: the sandbox (on by default) and network for its commands (off by default), or why
 // there is no sandbox.
@@ -2815,10 +2845,10 @@ $("permMenu").onclick = e => {
 function sandboxRowHtml() {
   if (chat.conn || !SANDBOX.local) return `<div class="item off warn"><span class="mrow"><i class="mi">${SHIELD_NO}</i><span>Nicht abgeschottet`
     + `<small class="d">${chat.conn ? "Auf SSH-Rechnern laufen" : SANDBOX.bwrap ? `bubblewrap startet hier nicht (${esc(SANDBOX.error || "")}), darum laufen`
-      : "Ohne bubblewrap laufen"} Befehle des Modells mit deinen Rechten. Jeder wird einzeln bestätigt, auch bei Auto.</small></span></span></div>`;
+      : "Ohne bubblewrap laufen"} Befehle des Modells mit deinen Rechten. Ohne Full Auto wird jeder einzeln bestätigt.</small></span></span></div>`;
   const off = !!chat.sandboxOff;
   const box = `<div class="item${off ? " warn" : ""}" data-box><span class="mrow"><i class="mi">${off ? SHIELD_NO : SHIELD_OK}</i><span>Abschottung`
-    + `<small class="d">${off ? "Aus: Befehle laufen mit deinen Rechten, auch außerhalb des Ordners. Jeder wird einzeln bestätigt, auch bei Auto."
+    + `<small class="d">${off ? "Aus: Befehle laufen mit deinen Rechten, auch außerhalb des Ordners. Ohne Full Auto wird jeder einzeln bestätigt."
       : "Befehle sehen nur diesen Ordner, nicht deine übrigen Dateien und Schlüssel."}</small></span></span>`
     + `<span class="switch${off ? "" : " on"}" role="switch" aria-checked="${!off}"></span></div>`;
   if (off) return box;                               // without the sandbox, commands have the whole network anyway
@@ -3484,7 +3514,7 @@ function mcpOf(name) {                      // {server, tool} when the model cal
   return i > 0 ? {server: name.slice(0, i), tool: name.slice(i + 2)} : null;
 }
 const mcpUnboxed = id => { const l = mcpLive[id], s = mcpServer(id); return l ? !!l.unboxed : s ? !!s.unboxed : true; };
-// asked for even in Auto mode: commands without the sandbox, and calls to a server running with the person's rights
+// asked for even in Auto mode (unless Full Auto is on): commands without the sandbox, and calls to a server running with the person's rights
 const alwaysAsk = c => { const mc = mcpOf(c.name); return mc ? mcpUnboxed(mc.server) : c.name === "bash" && !boxed(); };
 async function mcpStart(id, restart = false) {
   try {
@@ -3739,7 +3769,7 @@ async function runCall(c, ctrl, a) {
   catch (e) { c.status = "error"; c.result = "Error: arguments are not valid JSON: " + e.message; return; }
   if (c.name === "web_search") return webSearchCall(c, args, ctrl, a);
   const mc = mcpOf(c.name);
-  if (!READONLY.has(c.name) && (chat.perm !== "auto" || alwaysAsk(c))) {   // no sandbox: always ask
+  if (!READONLY.has(c.name) && chat.perm !== "full" && (chat.perm !== "auto" || alwaysAsk(c))) {   // Full Auto: never ask
     c.status = "approval"; render();
     const choice = await new Promise(res => { pending[c.id] = res; ctrl.signal.addEventListener("abort", () => res("deny"), {once: true}); });
     delete pending[c.id];
