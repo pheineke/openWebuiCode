@@ -47,6 +47,27 @@ def tool_instruction(tools: list[dict]) -> str:
     )
 
 
+# gpt-oss answers a list of "tools" with its own function-call channel, even when asked for text, and EDU-KI's
+# server loses such a call: the answer is empty.  So it is never told about tools, only about a text protocol.
+def as_protocol(model: str) -> bool:
+    return "gpt-oss" in (model or "").lower()
+
+
+def protocol_instruction(tools: list[dict]) -> str:
+    defs = [{"name": f.get("name"), "description": f.get("description"), "parameters": f.get("parameters")}
+            for t in tools or [] if isinstance(t, dict) and (f := t.get("function"))]
+    return (
+        "You work through a text protocol. You cannot do anything yourself; a program reads your reply and "
+        "performs the action written in it. To act, your whole reply is one markdown code block and nothing else:\n"
+        "```json\n"
+        '{"name": "list_dir", "arguments": {"path": "."}}\n'
+        "```\n"
+        "One action per reply. The program answers in the next message; do not invent its answer. When you are "
+        "finished, or no action is needed, reply in plain text.\n\nAvailable actions:\n" +
+        json.dumps(defs, ensure_ascii=False)
+    )
+
+
 # ---- tool-call stream filter -------------------------------------------------------------------
 # DeepSeek models' own tool markup (DSML), which they fall back to now and then instead of a ```tool block:
 #   <｜DSML｜function_calls> <｜DSML｜invoke name="read_file">
@@ -63,6 +84,8 @@ _OPEN = re.compile(r"```(?i:tool(?:[_-]?(?:calls?|code|use|s))?)[ \t]*(?:\r?\n|(
                    r"|(?P<ds>(?:<[^<>\n]{0,30}calls\s*>\s*)?(?=" + _DS + r"invoke\b))"
                    r"|(?P<loose>```(?i:json)?[ \t]*\r?\n)"
                    r'|(?P<bare>(?m:^)[ \t]*)(?=(?:\[\s*)?\{\s*"name"\s*:\s*")')
+# the same, a bare call also in mid-line: gpt-oss puts it right behind a sentence of its thinking
+_OPEN_INLINE = re.compile(_OPEN.pattern.replace(r"(?m:^)[ \t]*", ""))
 _HOLD = 64      # longest opener we must be able to see whole, plus slack
 _NAME = re.compile(r'\s*\{\s*"name"\s*:\s*"([\w.\-]+)"')   # a single call's name, before its arguments
 _LEAD = re.compile(r'\s*(?:\[\s*)?\{\s*"name"\s*:\s*"([\w.\-]+)"')  # the same, also of a list's first call
@@ -92,6 +115,16 @@ def _dsml(block: str) -> list[dict]:
     return items
 
 
+def _first_json(block: str):
+    """The block's JSON.  A second object or list right behind it (the model guessing the result) is dropped."""
+    block = block.strip()
+    obj, end = json.JSONDecoder().raw_decode(block)
+    rest = block[end:].lstrip()
+    if rest and rest[0] not in "{[":
+        raise ValueError("text after the JSON")
+    return obj
+
+
 class ToolStream:
     """Turns ```tool blocks in the model output into OpenAI-style tool calls.
 
@@ -103,9 +136,10 @@ class ToolStream:
     and with the offered tools' names (names) also the looser forms described at _OPEN.
     """
 
-    def __init__(self, enabled: bool, names=()):
+    def __init__(self, enabled: bool, names=(), inline: bool = False):
         self.enabled = enabled
         self.names = set(names)
+        self.inline = inline    # a bare call need not start a line
         self.buf = ""
         self.bol = True         # buf starts at the start of a line
         self.opener = ""        # the opening fence of the block being read
@@ -183,9 +217,9 @@ class ToolStream:
     def _open(self):
         """The next opener in buf.  A bare call must start a line; loose and bare forms need the tools' names."""
         pos = 0
-        while m := _OPEN.search(self.buf, pos):
+        while m := (_OPEN_INLINE if self.inline else _OPEN).search(self.buf, pos):
             bare = m.group("bare") is not None
-            if (self.names or not (bare or m.group("loose") is not None)) and not (bare and m.start() == 0 and not self.bol):
+            if (self.names or not (bare or m.group("loose") is not None)) and not (bare and m.start() == 0 and not self.bol and not self.inline):
                 return m
             pos = m.start() + 1
         return None
@@ -272,7 +306,7 @@ class ToolStream:
         raw = self.opener + block + closer
         announced, self.announced = self.announced, None
         try:
-            obj = _dsml(block) if self.dsml else json.loads(block)
+            obj = _dsml(block) if self.dsml else _first_json(block)
         except ValueError:
             if announced:       # the client already shows this call: let the tool report the broken arguments
                 self.calls.append({**announced, "function": {**announced["function"], "arguments": block}})
@@ -420,7 +454,7 @@ async def watch_text_calls(body, retry):
 
 # ---- chat-completions upstreams that drop tools -----------------------------------------------
 # Models known to get no tools, so that nobody has to list them: instance -> model ids.
-PROMPT_TOOLS = {"chat-test.edu-ki-rlp.de": ("claude-sonnet-5-rptu",)}
+PROMPT_TOOLS = {"chat-test.edu-ki-rlp.de": ("claude-sonnet-5-rptu", "gpt-oss-120b")}
 
 
 def wanted(p: dict, model: str) -> bool:
@@ -428,7 +462,7 @@ def wanted(p: dict, model: str) -> bool:
     return model.lower() in {m.lower() for m in [*known, *(p.get("emulate_tools") or [])]}
 
 
-def messages(msgs: list[dict], tools: list[dict]) -> list[dict]:
+def messages(msgs: list[dict], tools: list[dict], protocol: bool = False) -> list[dict]:
     """The conversation as plain text turns: tools (if any) described in the system prompt, earlier
     calls as ```tool blocks, their results as user turns.  A history in the format the instruction
     asks for keeps the model to it; DeepSeek switches to its own markup otherwise.  Neighbouring turns of one role are joined, since
@@ -454,20 +488,21 @@ def messages(msgs: list[dict], tools: list[dict]) -> list[dict]:
                 except ValueError:
                     args = fn.get("arguments")
                 calls.append({"name": fn.get("name"), "arguments": args})
-            block = "```tool\n" + json.dumps(calls[0] if len(calls) == 1 else calls, ensure_ascii=False) + "\n```"
+            block = ("```json\n" if protocol else "```tool\n") + json.dumps(calls[0] if len(calls) == 1 else calls, ensure_ascii=False) + "\n```"
             put("assistant", (text(m.get("content")) + "\n\n" if text(m.get("content")) else "") + block)
         elif role == "tool":
-            put("user", f"Tool result ({names.get(m.get('tool_call_id')) or 'tool'}):\n{text(m.get('content'))}")
+            put("user", f"{'Action' if protocol else 'Tool'} result ({names.get(m.get('tool_call_id')) or 'tool'}):\n{text(m.get('content'))}")
         elif role == "user":
             put("user", m.get("content") if isinstance(m.get("content"), list) else text(m.get("content")))
         elif role in ("system", "assistant"):
             put(role, text(m.get("content")))
     if not tools:
         return out
+    instruction = protocol_instruction(tools) if protocol else tool_instruction(tools)
     if out and out[0]["role"] == "system":
-        out[0]["content"] += "\n\n" + tool_instruction(tools)
+        out[0]["content"] += "\n\n" + instruction
     else:
-        out.insert(0, {"role": "system", "content": tool_instruction(tools)})
+        out.insert(0, {"role": "system", "content": instruction})
     return out
 
 
@@ -627,12 +662,13 @@ NUDGE = ("Your last reply was empty. Continue with the task: call the next tool 
          "or give your answer.")
 
 
-def _nudged(msgs: list[dict]) -> list[dict]:
+def _nudged(msgs: list[dict], protocol: bool = False) -> list[dict]:
     out = [dict(m) for m in msgs]
+    nudge = NUDGE.replace("call the next tool with a ```tool block", "write the next action as a ```json block") if protocol else NUDGE
     if out and out[-1]["role"] == "user" and isinstance(out[-1]["content"], str):
-        out[-1]["content"] += "\n\n" + NUDGE
+        out[-1]["content"] += "\n\n" + nudge
     else:
-        out.append({"role": "user", "content": NUDGE})
+        out.append({"role": "user", "content": nudge})
     return out
 
 
@@ -644,7 +680,8 @@ async def chat(backend, p: dict, data: dict):
     """backend.chat with the tools moved into the prompt.  Always streams upstream (some only can)
     and answers in whatever form the client asked for."""
     body = {k: v for k, v in data.items() if k not in DROP}
-    body["messages"] = messages(data.get("messages") or [], data.get("tools") or [])
+    protocol = as_protocol(data.get("model"))
+    body["messages"] = messages(data.get("messages") or [], data.get("tools") or [], protocol)
     body["stream"] = True
     if trace.on():
         trace.log("rewritten", messages=trace.messages(body["messages"]))
@@ -655,7 +692,7 @@ async def chat(backend, p: dict, data: dict):
 
     async def again():
         try:
-            r = await backend.chat(p, {**body, "messages": _nudged(body["messages"])})
+            r = await backend.chat(p, {**body, "messages": _nudged(body["messages"], protocol)})
         except Exception as e:
             trace.log("retry", failed=repr(e))
             return None
@@ -665,7 +702,7 @@ async def chat(backend, p: dict, data: dict):
         return None
 
     names = [(t.get("function") or {}).get("name") for t in data.get("tools") or [] if isinstance(t, dict)]
-    ts, model = ToolStream(True, [n for n in names if n]), data.get("model") or ""
+    ts, model = ToolStream(True, [n for n in names if n], protocol), data.get("model") or ""
     if data.get("stream"):
         return StreamingResponse(_stream(resp.body_iterator, ts, model, again), media_type="text/event-stream",
                                  headers={"Cache-Control": "no-cache"}, background=resp.background)
