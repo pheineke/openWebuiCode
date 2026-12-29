@@ -24,7 +24,7 @@ from fastapi import Request
 from fastapi.responses import StreamingResponse
 
 from .. import auth, browsersession, shibboleth, usage
-from .base import Backend, ProxyError, relay, token
+from .base import Backend, ProxyError, context_of, relay, token
 
 HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade",
        "authorization", "cookie", "accept-encoding"}
@@ -202,7 +202,9 @@ class OpenWebUI(Backend):
             r = await self.get(p, "models")
             if r.status_code != 200:
                 return []
-            found = [(m["id"], m.get("name") or m["id"]) for m in r.json().get("data") or [] if m.get("id")]
+            items = [m for m in r.json().get("data") or [] if m.get("id")]
+            found = [(m["id"], m.get("name") or m["id"]) for m in items]
+            self.limits.update({(p["id"], m["id"]): context_of(m) for m in items})
         except (httpx.HTTPError, ValueError):
             return []
         if not p.get("api_key"):

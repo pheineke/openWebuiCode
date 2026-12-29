@@ -146,7 +146,8 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
 - **Ordner** (unter dem Eingabefeld, links): Arbeitsordner wählen; im Auswahlfenster legt **Neuer Ordner**
   einen an. Dann darf das Modell dort lesen, ändern und Befehle ausführen, [abgeschottet](#abschottung) im Ordner
   (Schild im Ordner-Chip; rot: nicht abgeschottet). Schreiben und Befehle fragen nach, außer du stellst rechts neben
-  dem Modell „Auto“ ein. Im selben Menü, pro Chat: **Auto mit Prüfung** (für Befehle ohne Abschottung: Das
+  dem Modell „Auto“ ein. Im selben Menü, pro Chat: **Plan** (das Modell liest nur
+  und schlägt einen Plan vor; **Umsetzen** darunter lässt es loslegen), **Auto mit Prüfung** (für Befehle ohne Abschottung: Das
   gewählte Modell prüft jeden vorher in einer eigenen Anfrage; was es für sicher hält, läuft, alles andere fragt mit
   Begründung nach, siehe [Abschottung](#abschottung)), **Full Auto** (keine Rückfrage mehr, auch nicht bei Befehlen
   ohne Abschottung; beim Einschalten musst du jedes Mal bestätigen, dass das Modell das System beschädigen kann),
@@ -156,6 +157,17 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
   dem Eingabefeld: Klick zeigt ihn, × schaltet sie für den Chat aus). Gut für Aufbau, Befehle zum Starten und Testen
   und Konventionen. Gibt es keine, bietet **+** → **Projektanweisungen** an, sie vom Modell schreiben zu lassen.
   Vorsicht bei fremden Projekten: Der Text ist eine Anweisung an das Modell, schau ihn dir vorher an.
+- **Lange Chats**: Nähert sich ein Chat der Grenze des Modells (bei EDU-KI und vielen anderen steht sie in der
+  Modellliste; sonst lernt die App sie aus der Fehlermeldung), schickt die App ältere Werkzeug-Ausgaben gekürzt mit.
+  Reicht das nicht, fasst das Modell den Verlauf vor deiner Frage zusammen; über der Frage steht dann **Verlauf bis
+  hier für das Modell zusammengefasst** (Klick zeigt den Text). Im Chat selbst bleibt alles stehen. Spätestens ab
+  etwa 120 000 Tokens kürzt sie auch bei Modellen, die mehr nehmen: Das spart Budget.
+- **Weiterschreiben, während eine Antwort läuft**: Enter stellt die Nachricht über dem Eingabefeld an; sie geht hinaus,
+  sobald die Antwort fertig ist. Ein Klick holt sie zurück, × verwirft sie. Nach Stopp oder einem Fehler wartet sie
+  auf **Weiter senden**. Wartende Nachrichten sind nicht gespeichert und beim Schließen der App weg.
+- **Benachrichtigungen**: Ist eine Antwort nach mehr als 10 Sekunden fertig oder wartet sie auf deine Freigabe, während
+  du in einem anderen Fenster bist, meldet sich die App (nur mit dem Titel des Chats). Schalter: Einstellungen → **Chats**;
+  im Chromium-Fenster dort erst einschalten.
 - **Unter jeder Nachricht** (beim Darüberfahren): Kopieren; bei deinen Nachrichten **Bearbeiten**, bei Antworten
   **Neu generieren** mit dem gerade gewählten Modell. Beides legt eine neue Version an, mit ‹ › wechselst du
   zwischen den Versionen. **Löschen** gibt es bei der letzten
@@ -220,9 +232,10 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
 - **Seitenleiste**: **⋯** am Ende eines Chats (beim Darüberfahren) öffnet **Anpinnen** (oben unter „Angepinnt“),
   **Umbenennen** (auch per Doppelklick; Enter speichert, Esc bricht ab) und **Löschen**. Bei Open-WebUI-Chats gilt
   das auch in dessen Weboberfläche.
+- **Export**: ⋯ → **Als Markdown exportieren** legt den sichtbaren Verlauf mit Modellen, Zeiten und Werkzeugaufrufen
+  als `.md` in den Download-Ordner, z. B. um den Einsatz von KI in einer Arbeit zu belegen.
 - **Chat-Titel**: Nach der ersten Antwort schreibt ein Modell einen kurzen Titel (statt der ersten Frage); im
-  ⋯-Menü eines Chats fasst **Titel neu erzeugen** den ganzen Chat zusammen. **Als Markdown exportieren** (auch im
-  ⋯-Menü) legt den sichtbaren Verlauf mit Modellen, Zeiten und Werkzeugaufrufen als `.md` in den Download-Ordner. Welches Modell das macht, steht unter
+  ⋯-Menü eines Chats fasst **Titel neu erzeugen** den ganzen Chat zusammen. Welches Modell das macht, steht unter
   Einstellungen → **Chats** → **Titel-Modell** (Standard: das Modell des Chats; „Aus“ lässt die Frage stehen).
 - **Strg+K** durchsucht Chats; rechts steht, wann ein Chat zuletzt geändert wurde, und der Trichter neben dem Feld
   filtert nach Zeitraum (heute, 7 oder 30 Tage, dieses Jahr oder von–bis).

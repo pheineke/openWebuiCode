@@ -125,7 +125,7 @@ async def _each(items: list, fn) -> list:
 def _model_item(p: dict, mid: str, name: str) -> dict:
     return {"id": f"{p['id']}/{mid}", "name": name or mid, "model": mid, "provider": p["id"],
             "provider_name": p.get("name"), "type": p.get("type"), "object": "model", "created": 0,
-            "owned_by": p.get("name") or p["id"]}
+            "owned_by": p.get("name") or p["id"], "context": backends.of(p).limits.get((p["id"], mid), 0)}
 
 
 async def _models_for(p: dict) -> list[dict]:

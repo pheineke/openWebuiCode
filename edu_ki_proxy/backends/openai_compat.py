@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 import httpx
 
 from .. import providers, usage
-from .base import Backend, ProxyError, relay
+from .base import Backend, ProxyError, context_of, relay
 
 VERSION = re.compile(r"/v\d+\w*$")          # .../v1, .../v1beta
 NOT_CHAT = re.compile(r"embed", re.I)        # embedding models in the list (LM Studio, OpenAI) cannot chat
@@ -77,6 +77,10 @@ class OpenAICompat(Backend):
                                      else f"{name} verlangt einen API-Schlüssel.", 401)
                 ids = _model_ids(r)
                 if ids is not None:
+                    body = r.json()
+                    for m in body.get("data", body.get("models")) if isinstance(body, dict) else body:
+                        if isinstance(m, dict) and p.get("id"):
+                            self.limits[p["id"], str(m.get("id") or m.get("name"))] = context_of(m)
                     base = url.removesuffix("/models")
                     if base != (p.get("base_url") or "").rstrip("/") and p.get("id"):
                         providers.update(p["id"], base_url=base)

@@ -215,6 +215,11 @@ def build_window(app: Adw.Application, url: str):
             uri = str(msg.get("open") or "")
             if re.match(r"(?i)(https?|mailto):", uri):
                 Gtk.UriLauncher.new(uri).launch(win, None, None, None)
+        if isinstance(note := msg.get("notify"), dict) and not win.is_active():
+            n = Gio.Notification.new(str(note.get("title") or "EDU-KI Code")[:120])
+            n.set_body(str(note.get("body") or "")[:200])
+            n.set_default_action("app.show")
+            app.send_notification("answer", n)           # one at a time: a newer one replaces it
         if "pickdir" in msg:       # the chat's working folder: second choice for the file dialog's start
             picker["chat"] = str(msg.get("pickdir") or "") or None
 
@@ -315,6 +320,11 @@ def build_window(app: Adw.Application, url: str):
     win = Adw.ApplicationWindow(application=app, title="EDU-KI Code", default_width=1200, default_height=800, content=outer)
     win.connect("map", lambda *_: GLib.timeout_add(100, report_controls))
     win.login_flow = flow
+
+    show = Gio.SimpleAction.new("show", None)            # a click on a notification brings this window up
+    show.connect("activate", lambda *_: win.present())
+    app.add_action(show)
+    win.connect("notify::is-active", lambda w, _p: w.is_active() and app.withdraw_notification("answer"))
 
     keys = Gtk.ShortcutController()
     keys.add_shortcut(Gtk.Shortcut(trigger=Gtk.ShortcutTrigger.parse_string("<Control>r|F5"),

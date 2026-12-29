@@ -46,7 +46,18 @@ def relay(resp: httpx.Response, client: httpx.AsyncClient | None, tap: usage.Tap
     return StreamingResponse(body_iter(), status_code=resp.status_code, headers=out)
 
 
+def context_of(m: dict) -> int:
+    """How many tokens a model takes, where its entry in the model list says so (LiteLLM, vLLM, OpenRouter, ...)."""
+    for d in (m, m.get("openai"), m.get("top_provider"), (m.get("info") or {}).get("params")):
+        for k in ("max_input_tokens", "max_model_len", "context_length", "context_window", "num_ctx"):
+            v = d.get(k) if isinstance(d, dict) else None
+            if isinstance(v, int) and not isinstance(v, bool) and v >= 1000:
+                return v
+    return 0
+
+
 class Backend:
+    limits: dict = {}             # (provider id, model) -> context_of(), from the last model list
     type = ""
     label = ""
     hint = ""
