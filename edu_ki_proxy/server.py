@@ -1039,6 +1039,38 @@ async def extract_text(request: Request, name: str = ""):
         return JSONResponse({"error": {"message": str(e)}}, 400)
 
 
+def _downloads() -> Path:
+    """The desktop's downloads folder (xdg-user-dirs), else ~/Downloads, else the home folder."""
+    home = Path.home()
+    try:
+        cfg = (Path(os.environ.get("XDG_CONFIG_HOME") or home / ".config") / "user-dirs.dirs").read_text()
+        m = re.search(r'^XDG_DOWNLOAD_DIR="(.+)"', cfg, re.M)
+        if m and (d := Path(m.group(1).replace("$HOME", str(home)))).is_dir():
+            return d
+    except OSError:
+        pass
+    return home / "Downloads" if (home / "Downloads").is_dir() else home
+
+
+@app.post("/app/export")
+async def export(req: dict):
+    """A chat as a Markdown file in the downloads folder; an existing file is never replaced."""
+    name = re.sub(r"[^\w .()-]+", " ", str(req.get("name") or ""))
+    name = re.sub(r"\s+", " ", name).strip(" .")[:80].strip(" .") or "Chat"
+    folder = _downloads()
+    for i in range(1, 1000):
+        f = folder / (f"{name}.md" if i == 1 else f"{name} ({i}).md")
+        try:
+            with open(f, "x", encoding="utf-8") as out:
+                out.write(str(req.get("text") or ""))
+            return {"path": str(f)}
+        except FileExistsError:
+            continue
+        except OSError as e:
+            raise ProxyError(f"{folder}: {e.strerror or e}", 400) from e
+    raise ProxyError("Zu viele Dateien mit diesem Namen.", 400)
+
+
 @app.post("/app/log")
 async def app_log(req: dict):
     """Debug lines from the app window: its errors and what it made of each answer."""

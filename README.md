@@ -152,6 +152,10 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
   ohne Abschottung; beim Einschalten musst du jedes Mal bestätigen, dass das Modell das System beschädigen kann),
   **Abschottung** (an; aus heißt: Befehle laufen mit deinen Rechten, bei Rückfrage und Auto wird jeder einzeln bestätigt)
   und **Internet für Befehle** (aus), z. B. für `pip install`.
+- **Projektanweisungen**: Liegt im Arbeitsordner eine `AGENTS.md`, geht ihr Text mit jeder Nachricht mit (Chip über
+  dem Eingabefeld: Klick zeigt ihn, × schaltet sie für den Chat aus). Gut für Aufbau, Befehle zum Starten und Testen
+  und Konventionen. Gibt es keine, bietet **+** → **Projektanweisungen** an, sie vom Modell schreiben zu lassen.
+  Vorsicht bei fremden Projekten: Der Text ist eine Anweisung an das Modell, schau ihn dir vorher an.
 - **Unter jeder Nachricht** (beim Darüberfahren): Kopieren; bei deinen Nachrichten **Bearbeiten**, bei Antworten
   **Neu generieren** mit dem gerade gewählten Modell. Beides legt eine neue Version an, mit ‹ › wechselst du
   zwischen den Versionen. **Löschen** gibt es bei der letzten
@@ -217,7 +221,8 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
   **Umbenennen** (auch per Doppelklick; Enter speichert, Esc bricht ab) und **Löschen**. Bei Open-WebUI-Chats gilt
   das auch in dessen Weboberfläche.
 - **Chat-Titel**: Nach der ersten Antwort schreibt ein Modell einen kurzen Titel (statt der ersten Frage); im
-  ⋯-Menü eines Chats fasst **Titel neu erzeugen** den ganzen Chat zusammen. Welches Modell das macht, steht unter
+  ⋯-Menü eines Chats fasst **Titel neu erzeugen** den ganzen Chat zusammen. **Als Markdown exportieren** (auch im
+  ⋯-Menü) legt den sichtbaren Verlauf mit Modellen, Zeiten und Werkzeugaufrufen als `.md` in den Download-Ordner. Welches Modell das macht, steht unter
   Einstellungen → **Chats** → **Titel-Modell** (Standard: das Modell des Chats; „Aus“ lässt die Frage stehen).
 - **Strg+K** durchsucht Chats; rechts steht, wann ein Chat zuletzt geändert wurde, und der Trichter neben dem Feld
   filtert nach Zeitraum (heute, 7 oder 30 Tage, dieses Jahr oder von–bis).
