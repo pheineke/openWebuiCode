@@ -392,7 +392,7 @@ Nicht abgeschottet sind Befehle auf SSH-Servern, auf Rechnern ohne bubblewrap od
 Chats, in denen du die **Abschottung** ausschaltest (z. B. für `nix-shell -p …`): Dort fragt die App vor jedem
 einzelnen, auch bei „Auto“ – nur **Full Auto** überspringt nach ausdrücklicher Bestätigung alle Rückfragen.
 Bei **Auto mit Prüfung** beurteilt das Modell des Chats jeden dieser Befehle vorher. Es sieht dafür den Befehl, die
-Skripte, die er aufruft, und deine letzten Nachrichten, aber keine Webseiten oder Dateien aus dem Gespräch, die es
+Skripte, die er aufruft, die in diesem Chat vom Modell geänderten Dateien und deine letzten Nachrichten, aber keine Webseiten oder Dateien aus dem Gespräch, die es
 beeinflussen könnten. Befehle wie `sudo`, `rm -rf` oder `git push`, unklare Antworten und Zeitüberschreitungen landen
 immer bei dir. Das ist ein Filter und kein Ersatz für die Abschottung: Das Modell kann sich irren.
 Dasselbe gilt für MCP-Server: Ein Programm läuft abgeschottet wie ein Befehl, mit
