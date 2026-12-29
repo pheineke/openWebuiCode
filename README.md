@@ -245,10 +245,11 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
 
 ## Aktualisieren
 
-Die App schaut kurz nach dem Start und danach alle paar Stunden auf GitHub nach neuen Commits (`git fetch` im
-Ordner der App). Gibt es welche, hat dein Profilbild unten links einen Punkt; im Profil-Menü steht dann
-**Update verfügbar** mit der Liste der Änderungen, und **Aktualisieren und neu starten** holt sie (`git pull`,
-nur vorwärts) und startet die App neu, mit neuen Requirements, falls nötig. Unten im Profil-Menü stehen die
+Die App schaut kurz nach dem Start und danach alle paar Stunden auf GitHub nach neuen Versionen (`git fetch` im
+Ordner der App). Angeboten wird nur, was die [Tests](#tests) bestanden hat; ob etwas Neueres noch darauf wartet,
+steht unter Einstellungen → **Updates**. Gibt es eine neue Version, hat dein Profilbild unten links einen Punkt; im Profil-Menü steht dann
+**Update verfügbar** mit der Liste der Änderungen, und **Aktualisieren und neu starten** holt sie (nur
+vorwärts, ohne eigene Commits anzutasten) und startet die App neu, mit neuen Requirements, falls nötig. Unten im Profil-Menü stehen die
 installierte Version und **Nach Updates suchen**.
 
 Hat der Ordner eigene Änderungen oder Commits, aktualisiert die App nicht, sondern sagt, was im Weg ist; dann
@@ -443,3 +444,7 @@ Die Tests starten die App mit eigenem, leerem Home-Verzeichnis, bedienen ihr Fen
 stellen Modell und Open WebUI selbst nach (`tests/fakes.py`); sie brauchen keine Anmeldung und kosten kein Budget.
 Ob EDU-KI selbst sich geändert hat, merken sie nicht. Auf GitHub laufen sie bei jedem Push
 (`.github/workflows/tests.yml`).
+
+Sind sie auf `main` durch, rückt GitHub den Zweig `tested` auf diesen Commit nach; nur bis dahin aktualisiert sich die
+App bei den Nutzern. Schlagen sie fehl, bleibt es bei der letzten guten Version, bis ein späterer Commit besteht oder der
+Lauf auf GitHub erfolgreich wiederholt wird. `tested` bitte nicht von Hand ändern.

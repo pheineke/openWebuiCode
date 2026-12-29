@@ -29,3 +29,29 @@ jobs:
       - run: pip install -r requirements-dev.txt
       - run: playwright install --with-deps chromium
       - run: python -m pytest -q --durations=10
+
+  # The app offers its users only what has passed: it updates to the branch "tested" (edu_ki_proxy/updater.py),
+  # which moves up to a commit of main here, once all tests of it are through.
+  mark:
+    needs: tests
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write                # for that branch only; the job runs no code of the repository
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+    steps:
+      - run: |
+          if ! gh api "repos/$REPO/git/ref/heads/tested" --silent 2>/dev/null; then
+            gh api "repos/$REPO/git/refs" -f ref=refs/heads/tested -f sha="$GITHUB_SHA" --silent
+            echo "tested: created at $GITHUB_SHA"; exit
+          fi
+          how=$(gh api "repos/$REPO/compare/tested...$GITHUB_SHA" --jq .status)
+          case "$how" in
+            ahead)    gh api -X PATCH "repos/$REPO/git/refs/heads/tested" -f sha="$GITHUB_SHA" -F force=false --silent ;;
+            diverged) gh api -X PATCH "repos/$REPO/git/refs/heads/tested" -f sha="$GITHUB_SHA" -F force=true --silent ;;   # main was rewritten
+            *)        echo "a newer commit has passed already" ;;                       # behind, identical: a run repeated later
+          esac
+          echo "tested: $how, $GITHUB_SHA"

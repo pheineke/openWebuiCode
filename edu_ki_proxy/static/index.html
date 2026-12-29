@@ -1722,12 +1722,13 @@ function renderUpdates() {
   const v = u.version, blocked = u.behind ? updateBlocked(u) : "";
   const state = !u.supported ? u.reason : u.error ? "Suche fehlgeschlagen: " + u.error
     : !u.behind ? "Die App ist aktuell." : plural(u.behind, "Änderung", "Änderungen") + " verfügbar" + (blocked ? ". " + blocked : ".");
+  const wait = u.supported && !u.error && u.waiting ? `${u.waiting === 1 ? "Eine neuere Änderung hat" : `${u.waiting} neuere Änderungen haben`} die automatischen Tests noch nicht bestanden und ${u.waiting === 1 ? "wird" : "werden"} erst danach angeboten.` : "";
   const list = u.commits.map(c => `<li><code>${esc(c.commit)}</code><span>${esc(c.subject)}</span><small>${when(c.date)}</small></li>`).join("")
     + (u.more ? `<li><span>… und ${u.more} weitere</span></li>` : "");
   $("scont").innerHTML = `<h2>Updates</h2>
     <div class="srow"><div><b>Installierte Version</b><p>${v ? `${esc(v.commit)} vom ${when(v.date)}` : "unbekannt"}${u.branch ? ` · Zweig ${esc(u.branch)}` : ""}${u.upstream ? ` (folgt ${esc(u.upstream)})` : ""}</p></div>
       <div class="prow"><button type="button" id="updCheck"${updChecking ? " disabled" : ""}>${updChecking ? "Suche …" : "Nach Updates suchen"}</button></div></div>
-    <div class="srow"><div><b>Status</b><p${(u.error || blocked || !u.supported) ? ' class="warn"' : ""}>${esc(state || "")}</p></div>
+    <div class="srow"><div><b>Status</b><p${(u.error || blocked || !u.supported) ? ' class="warn"' : ""}>${esc(state || "")}</p>${wait ? `<p>${wait}</p>` : ""}</div>
       ${u.behind && !blocked && !u.error ? `<div class="prow"><button type="button" class="ok" id="updGo">${u.restart ? "Aktualisieren und neu starten" : "Aktualisieren"}</button></div>` : ""}</div>
     ${list ? `<div class="utitle">Neu</div><ul class="updlist">${list}</ul>` : ""}
     <p class="umuted">Die App sucht kurz nach dem Start und danach alle paar Stunden selbst (git fetch im Ordner ${esc(u.checkout || "")}).
