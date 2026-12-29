@@ -8,6 +8,7 @@ import json
 import re
 import time
 import uuid
+from urllib.parse import urlsplit
 
 from fastapi.responses import JSONResponse, StreamingResponse
 
@@ -418,8 +419,13 @@ async def watch_text_calls(body, retry):
 
 
 # ---- chat-completions upstreams that drop tools -----------------------------------------------
+# Models known to get no tools, so that nobody has to list them: instance -> model ids.
+PROMPT_TOOLS = {"chat-test.edu-ki-rlp.de": ("claude-sonnet-5-rptu",)}
+
+
 def wanted(p: dict, model: str) -> bool:
-    return model.lower() in {m.lower() for m in p.get("emulate_tools") or []}
+    known = PROMPT_TOOLS.get(urlsplit(p.get("base_url") or "").hostname or "", ())
+    return model.lower() in {m.lower() for m in [*known, *(p.get("emulate_tools") or [])]}
 
 
 def messages(msgs: list[dict], tools: list[dict]) -> list[dict]:
