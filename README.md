@@ -430,3 +430,16 @@ deinen Rechten. Wählst du dein ganzes Home-Verzeichnis als Arbeitsordner, ist a
 
 Gebündelte Bibliotheken (`edu_ki_proxy/static/vendor/`): highlight.js (BSD-3-Clause), xterm.js (MIT), marked (MIT),
 DOMPurify (Apache-2.0 oder MPL-2.0).
+
+## Tests
+
+```bash
+pip install -r requirements-dev.txt
+playwright install chromium      # nur, wenn kein Chromium installiert ist
+python -m pytest                 # knapp zwei Minuten; einzelne: python -m pytest -k undo
+```
+
+Die Tests starten die App mit eigenem, leerem Home-Verzeichnis, bedienen ihr Fenster in Chromium ohne Oberfläche und
+stellen Modell und Open WebUI selbst nach (`tests/fakes.py`); sie brauchen keine Anmeldung und kosten kein Budget.
+Ob EDU-KI selbst sich geändert hat, merken sie nicht. Auf GitHub laufen sie bei jedem Push
+(`.github/workflows/tests.yml`).
