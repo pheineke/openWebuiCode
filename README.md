@@ -146,9 +146,11 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
 - **Ordner** (unter dem Eingabefeld, links): Arbeitsordner wählen; im Auswahlfenster legt **Neuer Ordner**
   einen an. Dann darf das Modell dort lesen, ändern und Befehle ausführen, [abgeschottet](#abschottung) im Ordner
   (Schild im Ordner-Chip; rot: nicht abgeschottet). Schreiben und Befehle fragen nach, außer du stellst rechts neben
-  dem Modell „Auto“ ein. Im selben Menü, pro Chat: **Full Auto** (keine Rückfrage mehr, auch nicht bei Befehlen
+  dem Modell „Auto“ ein. Im selben Menü, pro Chat: **Auto mit Prüfung** (für Befehle ohne Abschottung: Das
+  gewählte Modell prüft jeden vorher in einer eigenen Anfrage; was es für sicher hält, läuft, alles andere fragt mit
+  Begründung nach, siehe [Abschottung](#abschottung)), **Full Auto** (keine Rückfrage mehr, auch nicht bei Befehlen
   ohne Abschottung; beim Einschalten musst du jedes Mal bestätigen, dass das Modell das System beschädigen kann),
-  **Abschottung** (an; aus heißt: Befehle laufen mit deinen Rechten, ohne Full Auto wird jeder einzeln bestätigt)
+  **Abschottung** (an; aus heißt: Befehle laufen mit deinen Rechten, bei Rückfrage und Auto wird jeder einzeln bestätigt)
   und **Internet für Befehle** (aus), z. B. für `pip install`.
 - **Unter jeder Nachricht** (beim Darüberfahren): Kopieren; bei deinen Nachrichten **Bearbeiten**, bei Antworten
   **Neu generieren** mit dem gerade gewählten Modell. Beides legt eine neue Version an, mit ‹ › wechselst du
@@ -389,6 +391,10 @@ läuft jeder Befehl des Modells (`bash`) lokal in [bubblewrap](https://github.co
 Nicht abgeschottet sind Befehle auf SSH-Servern, auf Rechnern ohne bubblewrap oder wo es nicht startet, und in
 Chats, in denen du die **Abschottung** ausschaltest (z. B. für `nix-shell -p …`): Dort fragt die App vor jedem
 einzelnen, auch bei „Auto“ – nur **Full Auto** überspringt nach ausdrücklicher Bestätigung alle Rückfragen.
+Bei **Auto mit Prüfung** beurteilt das Modell des Chats jeden dieser Befehle vorher. Es sieht dafür den Befehl, die
+Skripte, die er aufruft, und deine letzten Nachrichten, aber keine Webseiten oder Dateien aus dem Gespräch, die es
+beeinflussen könnten. Befehle wie `sudo`, `rm -rf` oder `git push`, unklare Antworten und Zeitüberschreitungen landen
+immer bei dir. Das ist ein Filter und kein Ersatz für die Abschottung: Das Modell kann sich irren.
 Dasselbe gilt für MCP-Server: Ein Programm läuft abgeschottet wie ein Befehl, mit
 Internet über `pasta` und einem eigenen Ordner statt des Arbeitsordners; so erreicht auch der eingebaute Browser
 weder deine Dateien noch diese App. Geht das nicht (kein bubblewrap oder kein `passt`) oder ist die Abschottung
