@@ -154,7 +154,9 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
   und **Internet für Befehle** (aus), z. B. für `pip install`.
 - **Unter jeder Nachricht** (beim Darüberfahren): Kopieren; bei deinen Nachrichten **Bearbeiten**, bei Antworten
   **Neu generieren** mit dem gerade gewählten Modell. Beides legt eine neue Version an, mit ‹ › wechselst du
-  zwischen den Versionen. **Ab hier neuer Chat** setzt das Gespräch bis zu dieser Nachricht in einem neuen Chat
+  zwischen den Versionen. **Löschen** gibt es bei der letzten
+  Antwort (danach steht **Neu generieren** unter deiner Nachricht) und bei deiner letzten Nachricht (samt Antwort);
+  andere Versionen bleiben. **Ab hier neuer Chat** setzt das Gespräch bis zu dieser Nachricht in einem neuen Chat
   fort (bei einer eigenen Nachricht steht sie dort im Eingabefeld); der alte Chat bleibt. Codeblöcke haben oben
   rechts einen Kopierknopf.
 - Das Modell lässt sich mitten im Chat wechseln, auch zu einem anderen Anbieter; der Chat bleibt dort

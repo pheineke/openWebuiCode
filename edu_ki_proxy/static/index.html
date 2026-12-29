@@ -411,6 +411,10 @@ details.think div{white-space:pre-wrap;border-left:2px solid var(--line);padding
 .call.approval{border-color:var(--accent)}
 /* A run stopped because the model went round in circles: its repeated calls, and why it stopped */
 .call.rep{border-color:color-mix(in srgb,var(--warn) 60%,var(--line))}
+.again{display:flex;justify-content:flex-end;margin-top:8px}
+.again button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
+.again button:hover{border-color:var(--accent)}
+.again svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .call .chkn{font-size:11.5px;color:var(--muted);white-space:nowrap}
 .call .repn{font-size:11.5px;color:var(--warn);white-space:nowrap;font-variant-numeric:tabular-nums}
 .stuck{display:flex;gap:10px;margin:10px 0 4px;padding:11px 14px;border:1px solid color-mix(in srgb,var(--warn) 45%,var(--line));border-left:3px solid var(--warn);border-radius:10px;background:color-mix(in srgb,var(--warn) 8%,var(--panel));font-size:13.5px;line-height:1.5}
@@ -2577,10 +2581,77 @@ function actsHtml(m) {
     + `<span>${i + 1}/${sib.length}</span><button type="button" data-sib="1" title="Nächste Version"${i < sib.length - 1 && !streaming ? "" : " disabled"}>${NEXT}</button></span>` : "";
   const btn = (act, icon, title, extra = "") => `<button type="button" data-ma="${act}" title="${title}"${extra}>${icon}</button>`;
   const own = (m.role === "user" ? btn("edit", PEN, "Bearbeiten", busy) : btn("regen", REDO, "Neu generieren (mit dem gewählten Modell)", busy))
-    + btn("fork", FORK, m.role === "user" ? "Ab hier neuer Chat (die Nachricht kommt ins Eingabefeld)" : "Ab hier neuer Chat", busy);
+    + btn("fork", FORK, m.role === "user" ? "Ab hier neuer Chat (die Nachricht kommt ins Eingabefeld)" : "Ab hier neuer Chat", busy)
+    + (deletable(m) ? btn("del", TRASH, m.role === "user" ? "Nachricht löschen" : "Antwort löschen", busy) : "");
+  // a question without an answer (deleted, or it never came): the way to get one, always in sight
+  const again = m.role === "user" && !streaming && m.id === chat.history.currentId
+    ? `<div class="again"><button type="button" data-again="${esc(m.id)}">${REDO}Neu generieren</button></div>` : "";
   const when = m.timestamp ? `<span class="mtime" data-ts="${+m.timestamp}" title="${esc(fullTime(m.timestamp))}">${esc(ago(m.timestamp))}</span>` : "";
   const icons = nav + btn("copy", COPY, "Kopieren") + own;
-  return `<div class="acts" data-mid="${esc(m.id)}">${m.role === "user" ? when + icons : icons + when}</div>`;   // the time on the outer side
+  return `<div class="acts" data-mid="${esc(m.id)}">${m.role === "user" ? when + icons : icons + when}</div>${again}`;   // the time on the outer side
+}
+// Deleting: the last answer shown, or the last question with its answers. Nothing from the middle, where what
+// follows would lose its ground. Another version of the message stays and is shown instead.
+function deletable(m) {
+  const shown = branch(), last = shown[shown.length - 1];
+  return !!last && (m.role === "user" ? m === shown.filter(x => x.role === "user").pop() : m === last);
+}
+function below(id) {                    // id and everything that hangs on it, in all versions
+  const msgs = chat.history.messages, out = [], todo = [id];
+  while (todo.length) { const x = msgs[todo.pop()]; if (x && !out.includes(x)) { out.push(x); todo.push(...(x.childrenIds || [])); } }
+  return out;
+}
+async function deleteMessage(id) {
+  const cid = chat.id, m0 = chat.history.messages[id], user = m0.role === "user", gone0 = below(id);
+  const more = gone0.length - 1 - (user && branch().pop() !== m0 ? 1 : 0);     // besides the message and the answer in sight
+  const wrote = gone0.some(x => (x.steps || []).some(s => (s.calls || []).some(c => c.status === "done" && !READONLY.has(c.name) && c.name !== "web_search")));
+  if (!await dialog({title: user ? "Nachricht löschen?" : "Antwort löschen?", ok: "Löschen", danger: true,
+    text: (user ? (gone0.length > 1 ? "Deine Nachricht und die Antwort darauf werden gelöscht." : "Deine Nachricht wird gelöscht.") : "Diese Antwort wird gelöscht.")
+      + (more > 0 ? ` Dazu ${more === 1 ? "eine weitere Nachricht" : `${more} weitere Nachrichten`} aus anderen Versionen.` : "")
+      + (wrote ? " Was das Modell dabei an Dateien geändert oder ausgeführt hat, bleibt." : "")
+      + " Das lässt sich nicht rückgängig machen."})) return;
+  const ch = chat, msgs = ch.history.messages, m = msgs[id];
+  if (ch.id !== cid || streaming || !m || !deletable(m)) return;                // changed while the question was open
+  const before = {messages: {...msgs}, currentId: ch.history.currentId}, parent = msgs[m.parentId], kids = parent && [...(parent.childrenIds || [])];
+  const sib = siblings(m), i = sib.indexOf(id), gone = below(id);
+  for (const x of gone) delete msgs[x.id];
+  if (parent) parent.childrenIds = kids.filter(x => x !== id);
+  const next = sib[i - 1] || sib[i + 1];                                        // another version, else what came before
+  ch.history.currentId = next ? leaf(next) : parent ? parent.id : null;
+  ch.gone = [...(ch.gone || []), ...gone];                                      // files written there still count for the check
+  editId = null; render();
+  if (!ch.id && !ch.saving) return;
+  try {
+    const told = await dropMessages(ch, gone);
+    await save(ch);
+    if (!told) {
+      const h = ((await api(OW + `v1/chats/${enc(ch.id)}` + owq(ch.provider))).chat || {}).history || {};
+      if (gone.some(x => (h.messages || {})[x.id])) throw new Error("Der Server hat die Nachricht behalten.");
+    }
+    loadList();
+  }
+  catch (e) {                                                                   // not deleted on the server: so not here either
+    if (parent) parent.childrenIds = [...new Set([...kids, ...parent.childrenIds])];
+    ch.history.messages = {...before.messages, ...ch.history.messages};
+    if (!streaming) ch.history.currentId = before.currentId;
+    if (chat === ch) render();
+    notice("Nicht gelöscht", errMsg(e));
+    if (chat === ch && !streaming && ch.id) openChat(ch.id, ch.provider, ch.source).catch(() => {});   // some may be gone: what is there now
+  }
+}
+// Open WebUI merges a saved history into its own (0.14: a stale window must not drop messages), so a message left
+// out comes back; it wants to be told. Its call also takes a message's answers along and hangs what follows one
+// level up, hence from the end backwards. Older versions do not know the call (false): there the save alone does it.
+function dropMessages(c, gone) {
+  return c.saving = (c.saving || Promise.resolve()).catch(() => {}).then(async () => {
+    if (c.source !== "openwebui") return true;
+    for (const m of [...gone].reverse()) {
+      const r = await fetch(OW + `v1/chats/${enc(c.id)}/messages/${enc(m.id)}` + owq(c.provider), {method: "DELETE"});
+      if (r.status === 404 || r.status === 405) return false;
+      if (!r.ok) throw new Error(`HTTP ${r.status} ${(await r.text()).slice(0, 200)}`);
+    }
+    return true;
+  });
 }
 // When a message was sent: "vor 5 Minuten" for a day, then date and time. Timestamps are in seconds
 // (Open WebUI's format); milliseconds are recognised too.
@@ -2637,6 +2708,8 @@ $("log").addEventListener("click", async e => {
   if (cc) { await copyText(cc.parentElement.querySelector("code").textContent); return flash(cc); }
   const ed = e.target.closest("[data-edit]");
   if (ed) { if (ed.dataset.edit === "send") sendEdit(); else { editId = null; render(); } return; }
+  const ag = e.target.closest("[data-again]");
+  if (ag) { const u = chat.history.messages[ag.dataset.again]; if (u && !streaming && !noModel()) reply(u); return; }
   const b = e.target.closest(".acts button"); if (!b || b.disabled) return;
   const m = chat.history.messages[b.closest(".acts").dataset.mid]; if (!m) return;
   if (b.dataset.sib) {
@@ -2646,6 +2719,7 @@ $("log").addEventListener("click", async e => {
   else if (b.dataset.ma === "edit" && !streaming) { editId = m.id; editDraft = m.content || ""; render(); }
   else if (b.dataset.ma === "regen" && !streaming && m.parentId && chat.history.messages[m.parentId]) { if (!noModel()) reply(chat.history.messages[m.parentId]); }
   else if (b.dataset.ma === "fork" && !streaming) forkAt(m);
+  else if (b.dataset.ma === "del" && !streaming) deleteMessage(m.id);
 });
 $("log").addEventListener("input", e => { if (e.target.id === "editBox") editDraft = e.target.value; });
 $("log").addEventListener("keydown", e => {
@@ -3720,7 +3794,11 @@ function payload(upto) {
   const sys = parts.filter(Boolean).join("\n\n");
   const out = sys ? [{role: "system", content: identity() + "\n" + sys}] : [];
   for (const m of branch()) {
-    if (m.role === "user") out.push({role: "user", content: userContent(m)});
+    if (m.role === "user") {
+      const text = userContent(m), prev = out[out.length - 1];
+      if (prev && prev.role === "user" && typeof prev.content === "string" && typeof text === "string") prev.content += "\n\n" + text;   // its answer was deleted: some models insist on alternating turns
+      else out.push({role: "user", content: text});
+    }
     else if (m.steps) for (const s of m.id === upto ? m.steps.slice(0, -1) : m.steps) {  // current message: finished steps only
       if (s.calls && s.calls.length) s.calls.forEach((c, i) => {   // one call per message: Llama 3.1 on vLLM rejects parallel calls in the history
         out.push({role: "assistant", content: i ? null : s.content || null,
@@ -3803,7 +3881,7 @@ function scriptsIn(cmd) {
   if (/(^|[\s;&|(])make(\s|$)/.test(cmd)) out.add("Makefile");
   return [...out].slice(0, 4);
 }
-// Files the model wrote in this chat, newest first. A command can run them without naming them: "pytest" loads
+// Files the model wrote in this chat (all versions of it, deleted answers too), newest first. A command can run them without naming them: "pytest" loads
 // conftest.py, "python app.py" whatever it imports. Left out for a plain look at files, which runs nothing.
 const LOOKS = /^\s*(ls|cat|head|tail|wc|pwd|tree|file|stat|du|grep|rg|git\s+(status|log|diff|show|branch))\b[^;&|`$()<>\n]*$/;
 function changedFiles(msgs, cmd) {
@@ -3877,7 +3955,7 @@ async function checkCommand(command, signal) {
   signal.addEventListener("abort", end, {once: true});
   try {
     const named = scriptsIn(command), same = p => norm(p).replace(/^(\.\/)+/, "");
-    const changed = changedFiles(branch(), command).filter(p => !named.some(n => same(n) === same(p)));
+    const changed = changedFiles([...(chat.gone || []), ...Object.values(chat.history.messages)].sort((x, y) => x.timestamp - y.timestamp), command).filter(p => !named.some(n => same(n) === same(p)));
     const texts = await Promise.all([...named, ...changed.slice(0, 8)].map(async path => {
       const r = await (await fetch("/app/tool", {...json("POST", {workdir: chat.workdir, name: "read_file", args: {path}, conn: chat.conn}), signal: stop.signal})).json();
       const t = String(r.output || "");
