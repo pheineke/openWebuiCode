@@ -28,6 +28,11 @@ from .base import Backend, ProxyError, relay, token
 
 HOP = {"host", "content-length", "connection", "keep-alive", "transfer-encoding", "upgrade",
        "authorization", "cookie", "accept-encoding"}
+# The app window's own request describes a call to the proxy at 127.0.0.1, not to the instance.  Its
+# Origin/Referer/Fetch-Metadata headers must not reach Open WebUI: _credentials() sets the right ones for
+# a browser session, and forwarding the window's as well sends two of each.  A front proxy (EDU-KI's Apache)
+# then coalesces them to "same-origin, same-origin", which 0.14.2+ rejects with 403 "Invalid request origin".
+STEER = {"origin", "referer", "sec-fetch-site", "sec-fetch-mode", "sec-fetch-dest", "sec-fetch-user", "x-webui-client"}
 IDEMPOTENT = {"GET", "HEAD", "OPTIONS", "PUT", "DELETE"}
 
 # Models an API key may use, where the instance lists more than that (EDU-KI's help page, 2026-12: the others
@@ -185,7 +190,7 @@ class OpenWebUI(Backend):
     async def forward(self, p: dict, path: str, request: Request, tap_model: str | None = None) -> StreamingResponse:
         """Raw pass-through for the app's own Open WebUI calls (/ow/*)."""
         params = {k: v for k, v in request.query_params.items() if k != "provider"}
-        headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP}
+        headers = {k: v for k, v in request.headers.items() if k.lower() not in HOP and k.lower() not in STEER}
         resp = await self.send(p, request.method, path, params=params, headers=headers,
                                content=await request.body(), stream=True)
         tap = usage.Tap(p["id"], tap_model, "text/event-stream" in resp.headers.get("content-type", "")) if tap_model else None
