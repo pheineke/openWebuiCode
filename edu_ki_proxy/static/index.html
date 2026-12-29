@@ -3650,32 +3650,32 @@ function userContent(m) {           // OpenAI content: a string, or parts when t
 }
 
 // ---- sending -----------------------------------------------------------
-function toOpenWebUI() {
-  const msgs = chat.history.messages;
-  const flat = Object.values(msgs).sort((a, b) => a.timestamp - b.timestamp);
-  return {id: chat.id || "", title: chat.title, models: [modelName(chat.model)], params: {}, app_model: chat.model,
-          history: chat.history, workdir: chat.workdir, conn: chat.conn, skills: chat.skills || [], webSearch: !!chat.webSearch, cards: !!chat.cards, net: !!chat.net, sandboxOff: !!chat.sandboxOff, mcp: chat.mcp || [], project: chat.project || null, messages: flat, tags: [], files: [], timestamp: Date.now()};
+function toOpenWebUI(c) {
+  const flat = Object.values(c.history.messages).sort((a, b) => a.timestamp - b.timestamp);
+  return {id: c.id || "", title: c.title, models: [modelName(c.model)], params: {}, app_model: c.model,
+          history: c.history, workdir: c.workdir, conn: c.conn, skills: c.skills || [], webSearch: !!c.webSearch, cards: !!c.cards, net: !!c.net, sandboxOff: !!c.sandboxOff, mcp: c.mcp || [], project: c.project || null, messages: flat, tags: [], files: [], timestamp: Date.now()};
 }
-async function save() {
+// Saves of one chat run one after another: a second one started while a new chat is still being created must find
+// its id, or the chat is created twice. And each belongs to the chat it was called for, also when another one is
+// open by the time the server answers.
+function save(c = chat) {
+  return c.saving = (c.saving || Promise.resolve()).catch(() => {}).then(() => saveNow(c));
+}
+async function saveNow(c) {
   // A chat stays where it was first saved (Open WebUI or this computer), also when a model of another
-  // provider answers later on; chat.provider is where it is stored, not the provider of the current model.
-  if (!chat.id) { chat.source = modelIsOW(chat.model) ? "openwebui" : "local"; chat.provider = modelProvider(chat.model); }
-  if (chat.source !== "openwebui") {
-    const r = await api("/app/chats", json("POST", {id: chat.id || "", title: chat.title, model: chat.model,
-      provider: chat.provider, history: chat.history, workdir: chat.workdir, conn: chat.conn, skills: chat.skills || [], webSearch: !!chat.webSearch, cards: !!chat.cards, net: !!chat.net,
-      sandboxOff: !!chat.sandboxOff, mcp: chat.mcp || [], project: chat.project || null}));
-    chat.id = r.id; chat.updated_at = r.updated_at;
+  // provider answers later on; c.provider is where it is stored, not the provider of the current model.
+  if (!c.id) { c.source = modelIsOW(c.model) ? "openwebui" : "local"; c.provider = modelProvider(c.model); }
+  if (c.source !== "openwebui") {
+    const r = await api("/app/chats", json("POST", {id: c.id || "", title: c.title, model: c.model,
+      provider: c.provider, history: c.history, workdir: c.workdir, conn: c.conn, skills: c.skills || [], webSearch: !!c.webSearch, cards: !!c.cards, net: !!c.net,
+      sandboxOff: !!c.sandboxOff, mcp: c.mcp || [], project: c.project || null}));
+    c.id = r.id; c.updated_at = r.updated_at;
     return;
   }
-  const q = owq(chat.provider);
-  if (!chat.id) {
-    const c = await api(OW + "v1/chats/new" + q, json("POST", {chat: toOpenWebUI(), folder_id: null}));
-    chat.id = c.id; chat.updated_at = c.updated_at;
-  } else {
-    const c = await api(OW + `v1/chats/${chat.id}` + q, json("POST", {chat: toOpenWebUI()}));
-    chat.updated_at = c.updated_at;
-  }
-  await noteMeta(chat);                     // before the caller reloads the list, so the chat shows in its project right away
+  const r = await api(OW + (c.id ? `v1/chats/${c.id}` : "v1/chats/new") + owq(c.provider),
+    json("POST", c.id ? {chat: toOpenWebUI(c)} : {chat: toOpenWebUI(c), folder_id: null}));
+  c.id = c.id || r.id; c.updated_at = r.updated_at;
+  await noteMeta(c);                        // before the caller reloads the list, so the chat shows in its project right away
 }
 function noteMeta(c) {                      // folder and project of an Open WebUI chat, for the projects (sent when they change)
   const k = [c.workdir || "", c.conn || "", c.project || ""].join("|");
@@ -3987,7 +3987,7 @@ async function reply(u) {          // a new answer to user message u (also: "reg
   a.content = a.steps.map(s => s.content).filter(Boolean).join("\n\n");
   applog("answer", {model: chat.model, steps: a.steps.length, tools: !!chat.workdir, aborted: ctrl.signal.aborted, error: a.error || null, stuck: !!a.stuck});
   a.done = true; streaming = null; render();
-  if (a.content || a.steps.some(s => s.calls.length) || !a.error) { try { await save(); } catch (e) { a.error = "Sync fehlgeschlagen: " + e.message; render(); } }
+  if (a.content || a.steps.some(s => s.calls.length) || !a.error) { try { await save(ch); } catch (e) { a.error = "Sync fehlgeschlagen: " + e.message; render(); } }
   loadList();
   if (ch.titleAuto && ch.id && a.content && !a.error && !ctrl.signal.aborted && branch().filter(x => x.role === "user").length === 1) autoTitle(ch);
 }
