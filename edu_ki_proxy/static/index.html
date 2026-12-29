@@ -411,6 +411,12 @@ details.think div{white-space:pre-wrap;border-left:2px solid var(--line);padding
 .call.approval{border-color:var(--accent)}
 /* A run stopped because the model went round in circles: its repeated calls, and why it stopped */
 .call.rep{border-color:color-mix(in srgb,var(--warn) 60%,var(--line))}
+.undo{display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px;margin-top:8px;font-size:13px;color:var(--muted)}
+.undo small{flex-basis:100%;font-size:12px}
+.undo button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:8px;padding:4px 10px;font:inherit;cursor:pointer}
+.undo button:hover:not(:disabled){border-color:var(--accent)}
+.undo button:disabled{opacity:.5;cursor:default}
+.undo svg{width:14px;height:14px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .again{display:flex;justify-content:flex-end;margin-top:8px}
 .again button{display:inline-flex;align-items:center;gap:6px;border:1px solid var(--line);background:var(--panel);color:var(--text);border-radius:8px;padding:6px 12px;font:inherit;font-size:13px;cursor:pointer}
 .again button:hover{border-color:var(--accent)}
@@ -2560,7 +2566,47 @@ function msgHtml(m) {
   inner += sourcesHtml(m);
   if (!m.done) inner += statusHtml(m);
   const err = (m.stuck ? stuckHtml(m.stuck) : "") + (m.error ? `<div class="err">${esc(m.error)}</div>` : "");
-  return `<div class="msg"><div class="who">${esc(m.modelName || modelName(m.model) || "")}</div>${inner}${err}${m.done === false ? "" : actsHtml(m)}</div>`;
+  return `<div class="msg"><div class="who">${esc(m.modelName || modelName(m.model) || "")}</div>${inner}${err}${m.done === false ? "" : undoHtml(m) + actsHtml(m)}</div>`;
+}
+
+// ---- undoing an answer's file changes (server: undo.py; the copies are on this computer only) ----
+const UNDO = '<svg viewBox="0 0 24 24"><path d="M9 7L4 12l5 5"/><path d="M4 12h10a6 6 0 0 1 0 12h-2" transform="translate(0 -3)"/></svg>';
+const nFiles = n => n === 1 ? "eine Datei" : `${n} Dateien`;
+function undoHtml(m) {
+  const u = m.undo; if (!u || !(u.files || u.missed || u.blind)) return "";
+  const lost = u.blind ? "Der Ordner ist zu groß: Was Befehle darin ändern, lässt sich nicht rückgängig machen."
+    : u.missed ? `${u.missed === 1 ? "Eine Änderung" : `${u.missed} Änderungen`} ohne Sicherung (Verknüpfungen, sehr große oder nicht lesbare Dateien).` : "";
+  return `<div class="undo${u.undone ? " off" : ""}" data-umid="${esc(m.id)}">`
+    + (u.files ? `<span>${u.undone ? "Änderungen rückgängig gemacht" : `${u.files === 1 ? "Eine Datei" : `${u.files} Dateien`} geändert`}</span>`
+      + `<button type="button" data-undo="${u.undone ? "redo" : "undo"}"${streaming ? " disabled" : ""}>${u.undone ? REDO + "Wiederherstellen" : UNDO + "Rückgängig machen"}</button>` : "")
+    + (lost ? `<small>${lost}</small>` : "") + "</div>";
+}
+async function undoAnswer(mid, redo) {
+  const ch = chat, m = ch.history.messages[mid]; if (!m || !m.undo || streaming) return;
+  const names = xs => xs.slice(0, 12).join("\n") + (xs.length > 12 ? `\n… und ${xs.length - 12} weitere` : "");
+  const word = {created: ["wird gelöscht", "wird wieder angelegt"], deleted: ["kommt zurück", "wird wieder gelöscht"], changed: ["wie vorher", "wie vom Modell geändert"]};
+  try {
+    const info = await api(`/app/undo/${enc(mid)}`);
+    if (!await dialog({title: redo ? "Änderungen wiederherstellen?" : "Änderungen rückgängig machen?", ok: redo ? "Wiederherstellen" : "Rückgängig machen",
+      text: names(info.files.map(f => `${f.path} – ${word[f.kind][redo ? 1 : 0]}`))
+        + (info.missed.length && !redo ? `\n\nOhne Sicherung, bleibt wie es ist:\n${names(info.missed)}` : "")})) return;
+    const go = force => api("/app/undo", json("POST", {turn: mid, workdir: ch.workdir || info.root, redo, force}));
+    let r = await go(false);
+    if (!r.done) {
+      const text = (r.conflicts.length ? `Nach dieser Antwort noch einmal geändert:\n${names(r.conflicts)}\n\nDiese späteren Änderungen gehen verloren.` : "")
+        + (r.blocked.length ? `${r.conflicts.length ? "\n\n" : ""}Bleibt, wie es ist (dort liegt jetzt etwas anderes):\n${names(r.blocked)}` : "");
+      if (!await dialog({title: r.conflicts.length ? "Spätere Änderungen überschreiben?" : "Trotzdem fortfahren?", text, ok: r.conflicts.length ? "Überschreiben" : "Fortfahren", danger: !!r.conflicts.length})) return;
+      r = await go(true);
+    }
+    m.undo.undone = r.undone;
+    if (r.failed.length) notice("Nicht alles geklappt", names(r.failed));
+    if (chat === ch) {
+      for (const f of r.files) refreshTab(norm(f));
+      if (panel.open && !panel.tabs.length) loadDir(panel.dir);
+      render();
+    }
+    if (ch.id) await save(ch);
+  } catch (e) { notice(redo ? "Nicht wiederhergestellt" : "Nicht rückgängig gemacht", errMsg(e)); }
 }
 
 // ---- message actions: copy, edit, regenerate, and switching between versions ----------------------
@@ -2708,6 +2754,8 @@ $("log").addEventListener("click", async e => {
   if (cc) { await copyText(cc.parentElement.querySelector("code").textContent); return flash(cc); }
   const ed = e.target.closest("[data-edit]");
   if (ed) { if (ed.dataset.edit === "send") sendEdit(); else { editId = null; render(); } return; }
+  const un = e.target.closest("[data-undo]");
+  if (un) return undoAnswer(un.closest("[data-umid]").dataset.umid, un.dataset.undo === "redo");
   const ag = e.target.closest("[data-again]");
   if (ag) { const u = chat.history.messages[ag.dataset.again]; if (u && !streaming && !noModel()) reply(u); return; }
   const b = e.target.closest(".acts button"); if (!b || b.disabled) return;
@@ -3793,9 +3841,11 @@ function payload(upto) {
   if (parts.length || webOn()) parts.push(webPrompt());   // plain chats get no system prompt just to say search is off
   const sys = parts.filter(Boolean).join("\n\n");
   const out = sys ? [{role: "system", content: identity() + "\n" + sys}] : [];
+  let aside = "";                             // for the next question: what the person did in between
   for (const m of branch()) {
     if (m.role === "user") {
-      const text = userContent(m), prev = out[out.length - 1];
+      let text = userContent(m); const prev = out[out.length - 1];
+      if (aside) { text = typeof text === "string" ? aside + "\n\n" + text : [{type: "text", text: aside}, ...text]; aside = ""; }
       if (prev && prev.role === "user" && typeof prev.content === "string" && typeof text === "string") prev.content += "\n\n" + text;   // its answer was deleted: some models insist on alternating turns
       else out.push({role: "user", content: text});
     }
@@ -3807,6 +3857,7 @@ function payload(upto) {
       });
       else if (s.content) out.push({role: "assistant", content: s.content});
     } else if (m.content) out.push({role: "assistant", content: m.content});
+    if (m.undo && m.undo.undone) aside = "[Note from the app: the user has undone all file changes of your previous answer. The files are as they were before it.]";
   }
   return out;
 }
@@ -4004,8 +4055,10 @@ async function runCall(c, ctrl, a) {
   }
   c.status = "running"; render();
   const r = await (await fetch(mc ? "/app/mcp/call" : "/app/tool", {...json("POST", mc ? {server: mc.server, tool: mc.tool, args}
-    : {workdir: chat.workdir, name: c.name, args, conn: chat.conn, net: boxed() && !!chat.net, box: boxed()}), signal: ctrl.signal})).json();
-  c.result = r.output; c.status = r.is_error ? "error" : "done"; c.meta = r.meta || undefined;
+    : {workdir: chat.workdir, name: c.name, args, conn: chat.conn, net: boxed() && !!chat.net, box: boxed(), turn: chat.conn ? null : a.id}), signal: ctrl.signal})).json();
+  const {undo, ...meta} = r.meta || {};
+  if (undo) a.undo = undo;                  // what of this answer's changes can be undone (server: undo.py)
+  c.result = r.output; c.status = r.is_error ? "error" : "done"; c.meta = Object.keys(meta).length ? meta : undefined;
   if (!r.is_error && (c.name === "write_file" || c.name === "edit_file")) refreshTab(norm(args.path || ""));
 }
 

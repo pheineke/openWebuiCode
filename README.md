@@ -159,6 +159,12 @@ Mit einem API-Schlüssel ([Hilfe des Dienstes](https://edu-ki-rlp.de/chat/owui/d
   andere Versionen bleiben. **Ab hier neuer Chat** setzt das Gespräch bis zu dieser Nachricht in einem neuen Chat
   fort (bei einer eigenen Nachricht steht sie dort im Eingabefeld); der alte Chat bleibt. Codeblöcke haben oben
   rechts einen Kopierknopf.
+- **Rückgängig machen**: Hat eine Antwort Dateien im Ordner geändert, steht darunter, wie viele, mit **Rückgängig
+  machen** (danach **Wiederherstellen**). Das gilt für geschriebene Dateien und für Befehle. Hast du oder eine
+  spätere Antwort eine Datei seitdem geändert, fragt die App, bevor sie das überschreibt. Nicht gesichert sind
+  `.git`, `node_modules`, virtuelle Umgebungen, Verknüpfungen, Dateien über 5 MB, Befehle in sehr großen Ordnern
+  (über 10 000 Dateien oder 200 MB), SSH-Rechner und MCP-Server; das ersetzt kein Git. Die Kopien liegen 14 Tage
+  unter `~/.config/edu-ki-proxy/undo/`, nur auf diesem Rechner.
 - Das Modell lässt sich mitten im Chat wechseln, auch zu einem anderen Anbieter; der Chat bleibt dort
   gespeichert, wo er angelegt wurde.
 - **Anhänge**: **+** im Eingabefeld → „Datei oder Bild anhängen“, Dateien ins Fenster ziehen oder einfügen

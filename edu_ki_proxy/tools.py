@@ -6,7 +6,7 @@ import re
 import signal
 from pathlib import Path
 
-from . import sandbox
+from . import sandbox, trace, undo
 
 MAX_OUT = 30_000
 SKIP_DIRS = {".git", "node_modules", "__pycache__", ".venv", "venv", ".mypy_cache", ".pytest_cache"}
@@ -230,15 +230,36 @@ def ls(workdir: str, path: str = ".") -> list[dict]:
     return [{"name": e.name, "dir": e.is_dir()} for e in entries[:1000]]
 
 
+async def _undo_note(turn: str, was: dict | None) -> dict | None:
+    try:
+        return await asyncio.to_thread(undo.after, turn, was)
+    except (OSError, undo.UndoError) as e:
+        trace.log("undo", failed=str(e))
+        return None
+
+
 async def run(workdir: str, name: str, args: dict, conn: dict | None = None,
-              network: bool = False, box: bool = True) -> tuple[str, dict | None]:
+              network: bool = False, box: bool = True, turn: str | None = None) -> tuple[str, dict | None]:
     """Returns (output text for the model, optional metadata for the UI). `conn` = SSH connection: run there.
     `network`: the chat allows network access for sandboxed commands; `box`: false where the person switched the
-    sandbox off (the page then asks before every command)."""
+    sandbox off (the page then asks before every command); `turn`: the answer the call belongs to, whose changes
+    can be undone (undo.py; meta["undo"] says how many files)."""
     if conn:
         from . import remote
         return await remote.run_tool(conn, workdir, name, args)
     root = _root(workdir)
+    if turn and name in ("write_file", "edit_file", "bash"):
+        try:
+            was = await asyncio.to_thread(undo.before, root, name, args)
+        except (OSError, undo.UndoError) as e:           # no room, say: the work goes on, without undo
+            was = None
+            trace.log("undo", failed=str(e))
+        try:
+            text, meta = await run(workdir, name, args, None, network, box)
+        except BaseException:
+            await _undo_note(turn, was)                  # a failed command may have changed something all the same
+            raise
+        return text, {**(meta or {}), "undo": await _undo_note(turn, was)}
     try:
         if name == "bash":
             if extra := set(args) - {"command", "timeout"}:     # e.g. "network": that is the person's choice

@@ -28,7 +28,7 @@ from fastapi.staticfiles import StaticFiles
 
 from pydantic import BaseModel
 
-from . import auth, backends, chats, extract, mcp, providers, remote, sandbox, shibboleth, skills, tools, trace, updater, usage
+from . import auth, backends, chats, extract, mcp, providers, remote, sandbox, shibboleth, skills, tools, trace, undo, updater, usage
 from .backends import ProxyError, emulate, openwebui
 
 
@@ -979,18 +979,49 @@ class ToolReq(BaseModel):
     conn: str | None = None
     net: bool = False             # the chat allows network access for sandboxed commands
     box: bool = True              # the chat keeps commands in the sandbox (the person can switch it off)
+    turn: str | None = None       # the answer it belongs to: its file changes can be undone (undo.py)
 
 
 @app.post("/app/tool")
 async def run_tool(req: ToolReq):
     t0 = time.monotonic()
     try:
-        output, meta = await tools.run(req.workdir, req.name, req.args, _conn(req.conn), network=req.net, box=req.box)
+        output, meta = await tools.run(req.workdir, req.name, req.args, _conn(req.conn), network=req.net, box=req.box,
+                                       turn=req.turn)
         trace.log("tool", name=req.name, args=req.args, output=output, t=round(time.monotonic() - t0, 1), cap=600)
         return {"output": output, "is_error": False, "meta": meta}
     except tools.ToolError as e:
         trace.log("tool", name=req.name, args=req.args, error=str(e), t=round(time.monotonic() - t0, 1), cap=600)
-        return {"output": f"Error: {e}", "is_error": True}
+        return {"output": f"Error: {e}", "is_error": True,
+                "meta": {"undo": await asyncio.to_thread(undo.count, req.turn)} if req.turn and not req.conn else None}
+
+
+class UndoReq(BaseModel):
+    turn: str
+    workdir: str
+    redo: bool = False            # the other way: back to what the model left
+    force: bool = False           # also files that have changed since
+
+
+@app.get("/app/undo/{turn}")
+async def undo_info(turn: str):
+    try:
+        found = await asyncio.to_thread(undo.info, turn)
+    except undo.UndoError as e:
+        raise ProxyError(str(e), 400)
+    if not found:
+        raise ProxyError("Zu dieser Antwort gibt es auf diesem Rechner keine Sicherung (mehr).", 404)
+    return found
+
+
+@app.post("/app/undo")
+async def undo_restore(req: UndoReq):
+    try:
+        done = await asyncio.to_thread(undo.restore, req.turn, req.workdir, req.redo, req.force)
+    except (undo.UndoError, OSError) as e:
+        raise ProxyError(str(e), 400)
+    trace.log("undo", turn=req.turn, redo=req.redo, force=req.force, **done)
+    return done
 
 
 MAX_ATTACHMENT = 100 * 1024 * 1024
