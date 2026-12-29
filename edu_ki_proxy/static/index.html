@@ -2737,8 +2737,9 @@ async function deleteMessage(id) {
   ch.gone = [...(ch.gone || []), ...gone];                                      // files written there still count for the check
   editId = null; render();
   if (!ch.id && !ch.saving) return;
+  let told;
   try {
-    const told = await dropMessages(ch, gone);
+    told = await dropMessages(ch, gone);
     await save(ch);
     if (!told) {
       const h = ((await api(OW + `v1/chats/${enc(ch.id)}` + owq(ch.provider))).chat || {}).history || {};
@@ -2752,7 +2753,8 @@ async function deleteMessage(id) {
     if (!streaming) ch.history.currentId = before.currentId;
     if (chat === ch) render();
     notice("Nicht gelöscht", errMsg(e));
-    if (chat === ch && !streaming && ch.id) openChat(ch.id, ch.provider, ch.source).catch(() => {});   // some may be gone: what is there now
+    if (told === false) save(ch).catch(() => {});                                 // the server kept them all: show them there again, too
+    else if (chat === ch && !streaming && ch.id) openChat(ch.id, ch.provider, ch.source).catch(() => {});   // some may be gone: what is there now
   }
 }
 // Open WebUI merges a saved history into its own (0.14: a stale window must not drop messages), so a message left
